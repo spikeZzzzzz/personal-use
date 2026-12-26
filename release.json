@@ -1,14 +1,14 @@
 {
   "name": "SEhViewer Shelf 200",
-  "version": "2.3.2",
-  "size": 1513854,
-  "blob": "7d33d4339ff0e80c1e4cffbf1d2b437dac66b47c",
+  "version": "2.3.3",
+  "size": 1514182,
+  "blob": "22531b4dd6fb6c54d56995b7fdf516baf2f780ed",
   "lengths": {
     "api.ts": 56486,
     "browser.tsx": 13571,
     "filters.ts": 3643,
     "github-sync.ts": 19561,
-    "index.tsx": 288202,
+    "index.tsx": 289426,
     "local-library.ts": 12773,
     "script.json": 850,
     "shelf.ts": 1709670,

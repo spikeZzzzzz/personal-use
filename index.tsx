@@ -6197,7 +6197,7 @@ function SettingsView({
             <ShelfHeader title="内容与隐私" caption="管理本地资料、浏览记录与内容显示偏好" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={10} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                <GlassActionButton title="私有更新" systemImage="arrow.down.circle" action={()=>void Navigation.present(<NavigationStack><PrivateUpdatePanel/></NavigationStack>)}/>
+                <GlassActionButton title="自动更新" systemImage="arrow.down.circle" action={()=>void Navigation.present(<NavigationStack><PrivateUpdatePanel/></NavigationStack>)}/>
                 <GlassActionButton title="打开增强书架" systemImage="books.vertical" action={()=>void launchShelf()}/>
                 <GlassActionButton title="账号收藏" systemImage="heart.circle" action={()=>void openAccountFavorites(hideAIContent.value)}/>
                 <GlassActionButton title="本地资料库" systemImage="books.vertical.fill" tint={browserImportLabelColor()} action={async () => { await Navigation.present(<NavigationStack><LocalLibraryView /></NavigationStack>); }} />
@@ -6602,7 +6602,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.3.2 · 远程更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.3.3 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -6692,9 +6692,10 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.3.2";
+const updateVersion="2.3.3";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
+const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
 const updateFiles=["api.ts","browser.tsx","filters.ts","github-sync.ts","local-library.ts","shelf.ts","tag-names.ts","types.ts","index.tsx","script.json"];
 let checkingUpdate=false;
 function updateToken(){try{return Keychain.get(updateKey)||""}catch{return ""}}
@@ -6713,13 +6714,34 @@ async function privateFetch(path:string,token:string){
  try{return JSON.parse(await res.text())}catch{throw Error("GitHub 响应无效")}
 }
 async function readRelease(token:string){
- const doc=await privateFetch("/contents/release.json?ref=main",token);
- if(doc.encoding!=="base64"||doc.size>16000||typeof doc.content!=="string")throw Error("更新清单无效");
- const data=Data.fromBase64String(doc.content.replace(/\s/g,""));
- if(!data)throw Error("无法读取更新清单");
- const info=JSON.parse(data.toDecodedString());
+ let info:any;
+ if(token){
+   const doc=await privateFetch("/contents/release.json?ref=main",token);
+   if(doc.encoding!=="base64"||doc.size>16000||typeof doc.content!=="string")throw Error("更新清单无效");
+   const data=Data.fromBase64String(doc.content.replace(/\s/g,""));
+   if(!data)throw Error("无法读取更新清单");
+   info=JSON.parse(data.toDecodedString());
+ }else{
+   let res;
+   try{res=await fetch(updateRaw+"/release.json?t="+Date.now(),{method:"GET",headers:{"Cache-Control":"no-cache"}})}
+   catch{throw Error("连接 GitHub 失败，请稍后重试")}
+   if(res.status!==200)throw Error("检查失败 · HTTP "+res.status);
+   try{info=JSON.parse(await res.text())}catch{throw Error("更新清单无效")}
+ }
  if(info.name!=="SEhViewer Shelf 200"||!/^\d+\.\d+\.\d+$/.test(info.version)||!/^[a-f0-9]{40}$/.test(info.blob)||!Number.isInteger(info.size)||info.size<1000||info.size>16000000)throw Error("更新清单不匹配");
  return info
+}
+async function downloadPublicArchive(expectedSize:number){
+ let res;
+ try{res=await fetch(updateRaw+"/SEhViewer.scripting?t="+Date.now(),{method:"GET",headers:{"Cache-Control":"no-cache"}})}
+ catch{throw Error("下载更新包失败，请稍后重试")}
+ if(res.status!==200)throw Error("下载失败 · HTTP "+res.status);
+ const bytes=new Uint8Array(await res.arrayBuffer());
+ if(bytes.length!==expectedSize)throw Error("安装包大小不匹配");
+ const tmp=FileManager.documentsDirectory+"/sehPrivateUpdates/dl-"+Date.now()+".zip";
+ FileManager.createDirectorySync(FileManager.documentsDirectory+"/sehPrivateUpdates",true);
+ try{await FileManager.writeAsBytes(tmp,bytes);return FileManager.readAsDataSync(tmp)}
+ finally{try{if(FileManager.existsSync(tmp))FileManager.removeSync(tmp)}catch{}}
 }
 function installRelease(info:any,archive:Data){
  const fm=FileManager,root=Script.directory;
@@ -6765,8 +6787,7 @@ function installRelease(info:any,archive:Data){
 async function checkPrivateUpdate(draft="",automatic=false){
  if(checkingUpdate)return "正在检查，请稍候";
  const token=draft.trim()||updateToken();
- if(!token)return "请先配置仓库只读令牌";
- if(!token.startsWith("github_pat_"))return "请使用 GitHub 精细权限令牌";
+ if(token&&!token.startsWith("github_pat_"))return "请使用 GitHub 精细权限令牌";
  checkingUpdate=true;
  try{
    const info=await readRelease(token);
@@ -6776,39 +6797,44 @@ async function checkPrivateUpdate(draft="",automatic=false){
    }
    Storage.set(updateKey+".last",String(Date.now()));
    if(!newerVersion(info.version,updateVersion))return updateMessage("已连接 · 当前版本 "+updateVersion+" 已是最新");
-   const blob=await privateFetch("/git/blobs/"+info.blob,token);
-   if(blob.sha!==info.blob||blob.size!==info.size||blob.encoding!=="base64"||typeof blob.content!=="string")throw Error("安装包信息不匹配");
-   const data=Data.fromBase64String(blob.content.replace(/\s/g,""));
+   let data:Data|null=null;
+   if(token){
+     const blob=await privateFetch("/git/blobs/"+info.blob,token);
+     if(blob.sha!==info.blob||blob.size!==info.size||blob.encoding!=="base64"||typeof blob.content!=="string")throw Error("安装包信息不匹配");
+     data=Data.fromBase64String(blob.content.replace(/\s/g,""));
+   }else{
+     data=await downloadPublicArchive(info.size);
+   }
    if(!data)throw Error("安装包下载不完整");
-   if(automatic&&Storage.get(updateKey+".auto")!=="1")return "已停用";
+   if(automatic&&Storage.get(updateKey+".auto")==="0")return "已停用";
    const msg=installRelease(info,data);
    updateMessage(msg);
-   if(automatic)await alert({title:"私有更新",message:msg});
+   if(automatic)await alert({title:"自动更新",message:msg});
    return msg
  }catch(e:any){return updateMessage("更新未完成 · "+(e?.message||"请稍后重试"))}
  finally{checkingUpdate=false}
 }
 function startUpdateCheck(){
- if(Storage.get(updateKey+".auto")!=="1"||!updateToken())return;
+ if(Storage.get(updateKey+".auto")==="0")return;
  if(Date.now()-Number(Storage.get(updateKey+".last")||0)>=1800000)void checkPrivateUpdate("",true)
 }
 function PrivateUpdatePanel(){
- const dismiss=Navigation.useDismiss(),draft=useObservable(""),busy=useObservable(false),enabled=useObservable(Storage.get(updateKey+".auto")==="1");
- const msg=useObservable(String(Storage.get(updateKey+".message")||"还没有配置更新"));
+ const dismiss=Navigation.useDismiss(),draft=useObservable(""),busy=useObservable(false),enabled=useObservable(Storage.get(updateKey+".auto")!=="0");
+ const msg=useObservable(String(Storage.get(updateKey+".message")||"已默认开启启动自动更新（无需令牌）"));
  const check=async()=>{
-   if(busy.value)return;busy.setValue(true);msg.setValue("正在核对私有仓库…");
-   try{msg.setValue(await checkPrivateUpdate(draft.value));draft.setValue("");enabled.setValue(Storage.get(updateKey+".auto")==="1")}finally{busy.setValue(false)}
+   if(busy.value)return;busy.setValue(true);msg.setValue("正在检查 GitHub 更新…");
+   try{msg.setValue(await checkPrivateUpdate(draft.value));draft.setValue("");enabled.setValue(Storage.get(updateKey+".auto")!=="0")}finally{busy.setValue(false)}
  };
- return <ScrollView navigationTitle="私有更新" navigationBarTitleDisplayMode="inline">
+ return <ScrollView navigationTitle="自动更新" navigationBarTitleDisplayMode="inline">
  <VStack alignment="leading" spacing={16} padding={18}>
  <Button title="返回" action={dismiss} buttonStyle="plain"/>
  <Text font="headline">个人使用 {updateVersion}</Text>
  <Text>{msg.value}</Text>
- <Text font="caption">仅从 spikeZzzzzz/personal-use 下载程序。不上传 Cookie、收藏和历史。如需在脚本内检查更新，请在 GitHub 创建只读精细权限令牌并仅选择本仓库。</Text>
- <SecureField title="只读令牌" value={draft.value} onChanged={v=>draft.setValue(v)} />
- <GlassActionButton title={busy.value?"检查中…":draft.value?"验证并开启启动更新":"立即检查更新"} systemImage="arrow.down.circle" disabled={busy.value} action={()=>void check()}/>
- <Text font="caption">令牌仅保存在此设备的钥匙串。启用后在启动时检查，间隔至少 30 分钟。仅自动安装更高版本，重新运行后生效。</Text>
- <GlassActionButton title={enabled.value?"关闭启动更新":"开启启动更新"} systemImage="arrow.clockwise" disabled={busy.value||!updateToken()} action={()=>{const v=!enabled.value;Storage.set(updateKey+".auto",v?"1":"0");enabled.setValue(v)}}/>
+ <Text font="caption">仅从 spikeZzzzzz/personal-use 拉取程序代码，不上传 Cookie、收藏和历史。公开仓库无需填写令牌；以后若改回私有再填只读令牌即可。</Text>
+ <SecureField title="只读令牌（公开仓库可留空）" value={draft.value} onChanged={v=>draft.setValue(v)} />
+ <GlassActionButton title={busy.value?"检查中…":"立即检查更新"} systemImage="arrow.down.circle" disabled={busy.value} action={()=>void check()}/>
+ <Text font="caption">默认在启动时自动检查（间隔至少 30 分钟）。发现更高版本会自动下载、校验、备份并安装，退出重开即可生效。</Text>
+ <GlassActionButton title={enabled.value?"关闭启动自动更新":"开启启动自动更新"} systemImage="arrow.clockwise" disabled={busy.value} action={()=>{const v=!enabled.value;Storage.set(updateKey+".auto",v?"1":"0");enabled.setValue(v)}}/>
  <Button title="删除本机更新令牌" disabled={busy.value} action={()=>{if(checkingUpdate)return;Storage.set(updateKey+".auto","0");enabled.setValue(false);Keychain.remove(updateKey);draft.setValue("");msg.setValue(updateMessage(updateToken()?"删除失败，请重试":"已移除更新令牌"))}}/>
  </VStack></ScrollView>
 }
