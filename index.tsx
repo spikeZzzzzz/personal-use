@@ -6624,7 +6624,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.3.5 · 自动更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.3.6 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -6714,7 +6714,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.3.5";
+const updateVersion="2.3.6";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
@@ -6756,17 +6756,51 @@ async function readRelease(token:string){
  if(info.name!=="SEhViewer Shelf 200"||!/^\d+\.\d+\.\d+$/.test(info.version)||!/^[a-f0-9]{40}$/.test(info.blob)||!Number.isInteger(info.size)||info.size<1000||info.size>16000000)throw Error("更新清单不匹配");
  return info
 }
-async function downloadPublicArchive(expectedSize:number){
- let res;
- try{res=await fetch(updateRaw+"/SEhViewer.scripting?t="+Date.now(),{method:"GET",headers:{"Cache-Control":"no-cache"}})}
- catch{throw Error("下载更新包失败，请稍后重试")}
- if(res.status!==200)throw Error("下载失败 · HTTP "+res.status);
- const bytes=new Uint8Array(await res.arrayBuffer());
- if(bytes.length!==expectedSize)throw Error("安装包大小不匹配");
- const tmp=FileManager.documentsDirectory+"/sehPrivateUpdates/dl-"+Date.now()+".zip";
- FileManager.createDirectorySync(FileManager.documentsDirectory+"/sehPrivateUpdates",true);
- try{await FileManager.writeAsBytes(tmp,bytes);return FileManager.readAsDataSync(tmp)}
- finally{try{if(FileManager.existsSync(tmp))FileManager.removeSync(tmp)}catch{}}
+async function fetchTextFile(name:string,sha:string,token:string){
+ try{
+   const blob=await privateFetch("/git/blobs/"+sha,token);
+   if(blob.sha!==sha||blob.encoding!=="base64"||typeof blob.content!=="string")throw Error("文件校验失败 · "+name);
+   const data=Data.fromBase64String(blob.content.replace(/\s/g,""));
+   if(!data)throw Error("文件解码失败 · "+name);
+   return data.toDecodedString();
+ }catch(e){
+   if(token)throw e;
+   const res=await fetch(updateRaw+"/"+encodeURIComponent(name)+"?t="+Date.now(),{method:"GET",headers:{"Cache-Control":"no-cache"}});
+   if(res.status!==200)throw Error("下载失败 · "+name+" HTTP "+res.status);
+   return await res.text();
+ }
+}
+function applyDirectUpdate(info:any,content:Record<string,string>){
+ const fm=FileManager,root=(Script.directory||"").replace(/\/+$/,"");
+ if(!root||!fm.existsSync(root+"/script.json"))throw Error("[路径] 当前环境不允许直接更新，请通过远程脚本导入新版");
+ const current=JSON.parse(fm.readAsStringSync(root+"/script.json"));
+ if(current.name!==info.name||current.entry!=="index.tsx")throw Error("[校验] 当前脚本标识不匹配");
+ if(!newerVersion(info.version,current.version))return "本机已安装 "+current.version+"，重新运行即可";
+ const before:Record<string,string>={};
+ const changed:string[]=[];
+ for(const f of updateFiles){
+   before[f]=fm.existsSync(root+"/"+f)?fm.readAsStringSync(root+"/"+f):"";
+   if(content[f]!==undefined&&content[f]!==before[f])changed.push(f);
+ }
+ if(!changed.length)return "本机文件已是最新";
+ const backup=(fm.documentsDirectory||"").replace(/\/+$/,"")+"/sehPrivateUpdates/previous-"+current.version;
+ try{fm.createDirectorySync(backup,true)}catch(e:any){throw Error("[备份目录] "+(e?.message||e))}
+ for(const f of changed){
+   try{if(before[f])fm.writeAsStringSync(backup+"/"+f,before[f])}catch(e:any){throw Error("[备份 "+f+"] "+(e?.message||e))}
+ }
+ const touched:string[]=[];
+ try{
+   for(const f of changed){
+     touched.push(f);
+     fm.writeAsStringSync(root+"/"+f,content[f]);
+     if(fm.readAsStringSync(root+"/"+f)!==content[f])throw Error("写入校验失败 · "+f);
+   }
+ }catch(e:any){
+   let ok=true;
+   for(const f of touched.reverse())try{if(before[f])fm.writeAsStringSync(root+"/"+f,before[f])}catch{ok=false}
+   throw Error("[写入] "+(e?.message||e)+(ok?"（原版本已恢复）":"（请重新导入）"))
+ }
+ return "已安装 "+info.version+"（更新 "+changed.length+" 个文件），请退出阅读器并重新运行"
 }
 function installRelease(info:any,archive:Data){
  const fm=FileManager,root=Script.directory;
@@ -6822,18 +6856,27 @@ async function checkPrivateUpdate(draft="",automatic=false){
    }
    Storage.set(updateKey+".last",String(Date.now()));
    if(!newerVersion(info.version,updateVersion))return updateMessage("已连接 · 当前版本 "+updateVersion+" 已是最新");
-   let data:Data|null=null;
-   try{
+   if(automatic&&Storage.get(updateKey+".auto")==="0")return "已停用";
+   let msg="";
+   if(info.files&&typeof info.files==="object"){
+     const content:Record<string,string>={};
+     for(const f of updateFiles){
+       const sha=info.files[f];
+       if(!sha)throw Error("[清单] 缺少 "+f);
+       const text=await fetchTextFile(f,sha,token);
+       if(!text||text.length!==info.lengths[f])throw Error("[校验] 文件不完整 · "+f);
+       content[f]=text;
+     }
+     const cfg=JSON.parse(content["script.json"]);
+     if(cfg.version!==info.version||cfg.name!==info.name||cfg.entry!=="index.tsx"||cfg.remoteResource)throw Error("[校验] script.json 不匹配");
+     msg=applyDirectUpdate(info,content);
+   }else{
      const blob=await privateFetch("/git/blobs/"+info.blob,token);
      if(blob.sha!==info.blob||blob.size!==info.size||blob.encoding!=="base64"||typeof blob.content!=="string")throw Error("安装包信息不匹配");
-     data=Data.fromBase64String(blob.content.replace(/\s/g,""));
-   }catch(e){
-     if(token)throw e;
-     data=await downloadPublicArchive(info.size);
+     const data=Data.fromBase64String(blob.content.replace(/\s/g,""));
+     if(!data)throw Error("安装包下载不完整");
+     msg=installRelease(info,data);
    }
-   if(!data)throw Error("安装包下载不完整");
-   if(automatic&&Storage.get(updateKey+".auto")==="0")return "已停用";
-   const msg=installRelease(info,data);
    updateMessage(msg);
    if(automatic)await alert({title:"自动更新",message:msg});
    return msg
