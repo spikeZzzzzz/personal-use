@@ -4091,10 +4091,15 @@ async function launchShelf(entry="",g?:any){
           }
           library=JSON.stringify({history,favs,progress,spots});
         }
-        const parsed=JSON.parse(library);const favs=listLocalFavorites().map((x:any)=>({...x,site:x.site==="ex",thumbnailUrl:x.thumbnailUrl||x.coverUrl||""}));
+        const parsed=JSON.parse(library);const conv=(x:any)=>({...x,site:x.site==="ex",thumbnailUrl:x.thumbnailUrl||x.coverUrl||""});
+        const favs=listLocalFavorites().map(conv),hist=listLocalHistory().map(conv);
         const localIds=favs.map((v:any)=>String(v.site)+":"+v.gid);
         const oldIds=new Set(parsed.localIds||[]),nowIds=new Set(localIds);
-        parsed.favs=[...favs,...(parsed.favs||[]).filter((x:any)=>{const id=String(x.site)+":"+x.gid;return !nowIds.has(id)&&!oldIds.has(id)})];parsed.localIds=localIds;library=JSON.stringify(parsed);
+        parsed.favs=[...favs,...(parsed.favs||[]).filter((x:any)=>{const id=String(x.site)+":"+x.gid;return !nowIds.has(id)&&!oldIds.has(id)})];parsed.localIds=localIds;
+        const hSeen=new Set<string>();parsed.history=[...hist,...(parsed.history||[])].filter((x:any)=>{const id=String(!!x.site)+":"+x.gid;if(hSeen.has(id))return false;hSeen.add(id);return true}).slice(0,300);
+        const sKey=(startSite?"ex":"eh")+"_"+member;const spotList=readSpots(scope).map((spot:any)=>{const snapshot:any[]=[[0,spot.first]];if(spot.previous&&spot.page>1)snapshot.push([spot.page-1,spot.previous]);if(spot.page>0)snapshot.push([spot.page,{...spot.hit,approx:spot.approx}]);return {query:spot.q,filters:spot.filters,pos:spot.page,snapshot}});
+        if(spotList.length){if(!parsed.spots)parsed.spots={};const seenSpot=new Set<string>();parsed.spots[sKey]=[...spotList,...(parsed.spots[sKey]||[])].filter((r:any)=>{const k=JSON.stringify([r.query,r.filters]);if(seenSpot.has(k))return false;seenSpot.add(k);return true}).slice(0,12)}
+        library=JSON.stringify(parsed);
         result={entry,work:g?{gid:g.gid,token:g.token,title:g.title,titleJpn:g.titleJpn,tags:g.tags||[]}:null,privateMode:isPrivateBrowsingEnabled(),logged:api.isLoggedIn,member,ex:startSite,hide:loadConfig().hideAIContent,library};
       }else if(q.op==="localFavorite"){
         if(!Number.isSafeInteger(q.item?.gid)||!Array.isArray(q.item.tags))throw Error("作品信息不完整");
@@ -4175,6 +4180,8 @@ function AccountFavorites({hideAI,embedded=false,active=true}:{hideAI:boolean,em
   const dismiss=Navigation.useDismiss();
   const input=useObservable("");
   const folder=useObservable("all");
+  const mode=useObservable<"all"|"cloud"|"local">("all");
+  const localTick=useObservable(0);
   const rows=useObservable<EHGalleryListItem[]>([]);
   const loading=useObservable(false);
   const error=useObservable("");
@@ -4186,6 +4193,8 @@ function AccountFavorites({hideAI,embedded=false,active=true}:{hideAI:boolean,em
   const seq=useRef(0);
   const busy=useRef(false);
   const identity=useObservable(0);
+  useEffect(()=>subscribeLocalLibrary(()=>localTick.setValue(Date.now())),[]);
+  void localTick.value;
   const load=async(reset=false,cat=category.current)=>{
     if(!reset&&(busy.current||!cursor.current))return;
     const id=++seq.current;
@@ -4205,38 +4214,51 @@ function AccountFavorites({hideAI,embedded=false,active=true}:{hideAI:boolean,em
       cursor.current=combined.length>old.length&&!used.current.has(data.nextPath)?data.nextPath:"";
       more.setValue(!!cursor.current);
       rows.setValue(combined);
-    }catch(e:any){if(id===seq.current)error.setValue(e.message||"无法读取收藏")}
+    }catch(e:any){if(id===seq.current)error.setValue(e.message||"无法读取账号收藏")}
     finally{if(id===seq.current){busy.current=false;loading.setValue(false)}}
   };
   useEffect(()=>{if(!embedded||active)void load(true);return ()=>{seq.current++}},[active]);
   const showAll=useObservable(false);
-  const visible=hideAI&&!showAll.value?rows.value.filter(g=>!g.isAI):rows.value;
-  const submit=()=>{Keyboard.hide();void load(true)};
-  return <VStack spacing={6} navigationTitle="账号收藏" navigationBarTitleDisplayMode="inline">
+  const qLower=input.value.trim().toLowerCase();
+  const siteNow=api.exhentai?"ex":"eh";
+  const localItems:EHGalleryListItem[]=listLocalFavorites()
+    .filter((r:any)=>r.site===siteNow&&(!qLower||String(r.title||"").toLowerCase().includes(qLower)||String(r.japaneseTitle||"").toLowerCase().includes(qLower)||String(r.uploader||"").toLowerCase().includes(qLower)))
+    .map((r:any)=>({gid:r.gid,token:r.token,title:r.title,englishTitle:r.englishTitle,japaneseTitle:r.japaneseTitle,thumbnailUrl:r.thumbnailUrl||"",category:r.category,postedTime:r.postedTime||"",fileCount:r.fileCount||0,rating:r.rating||0,visible:true,tags:r.tags||[],uploader:r.uploader,language:r.language,isAI:r.isAI}));
+  const merged=mode.value==="local"?localItems:mode.value==="cloud"?rows.value:mergeUniqueGalleries(rows.value,localItems);
+  const visible=hideAI&&!showAll.value?merged.filter(g=>!g.isAI):merged;
+  const submit=()=>{Keyboard.hide();if(mode.value!=="local")void load(true)};
+  return <VStack spacing={8} navigationTitle="收藏" navigationBarTitleDisplayMode="inline">
     <HStack padding={{horizontal:14,vertical:6}}>
-      {embedded?<Button title="全部" action={()=>{input.setValue("");void load(true,"all")}} buttonStyle="plain"/>:<Button title="返回" action={dismiss} buttonStyle="plain"/>}
-      <Spacer/><Text font="headline">{api.exhentai?"里站":"表站"} · 账号收藏</Text><Spacer/>
+      {embedded?<Button title="全部" action={()=>{input.setValue("");mode.setValue("all");void load(true,"all")}} buttonStyle="plain"/>:<Button title="返回" action={dismiss} buttonStyle="plain"/>}
+      <Spacer/><Text font="headline">{api.exhentai?"里站":"表站"} · 收藏</Text><Spacer/>
       <Button title="刷新" action={submit} buttonStyle="plain"/>
     </HStack>
-    <GlassActionButton title="账号关注 · 作者、社团、角色和标签" systemImage="person.2.fill" action={()=>void launchShelf("tags")}/>
     <HStack padding={{horizontal:14}} spacing={8}>
-      <Menu label={<Text font="subheadline">{folder.value==="all"?"全部 ▾":"目录 "+(Number(folder.value)+1)+" ▾"}</Text>}>
-        <Button title="全部收藏" action={()=>void load(true,"all")}/>
+      <Button title={"全部 ("+mergeUniqueGalleries(rows.value,localItems).length+")"} action={()=>mode.setValue("all")} buttonStyle={mode.value==="all"?"borderedProminent":"bordered"} frame={{maxWidth:"infinity"}}/>
+      <Button title={"账号 ("+rows.value.length+")"} action={()=>mode.setValue("cloud")} buttonStyle={mode.value==="cloud"?"borderedProminent":"bordered"} frame={{maxWidth:"infinity"}}/>
+      <Button title={"本地 ("+localItems.length+")"} action={()=>mode.setValue("local")} buttonStyle={mode.value==="local"?"borderedProminent":"bordered"} frame={{maxWidth:"infinity"}}/>
+    </HStack>
+    <HStack padding={{horizontal:14}} spacing={8}>
+      {mode.value!=="local"?<Menu label={<Text font="subheadline">{folder.value==="all"?"全部夹 ▾":"目录 "+(Number(folder.value)+1)+" ▾"}</Text>}>
+        <Button title="全部收藏夹" action={()=>void load(true,"all")}/>
         {Array.from({length:10},(_,i)=><Button key={String(i)} title={"收藏夹 "+(i+1)} action={()=>void load(true,String(i))}/>)}
-      </Menu>
-      <TextField title="搜索收藏" prompt="搜索账号收藏" value={input.value} onChanged={v=>input.setValue(v)} onSubmit={submit} frame={{maxWidth:"infinity"}}/>
+      </Menu>:null}
+      <TextField title="搜索收藏" prompt="搜索账号与本地收藏" value={input.value} onChanged={v=>input.setValue(v)} onSubmit={submit} frame={{maxWidth:"infinity"}}/>
       <Button title="搜索" action={submit}/>
     </HStack>
-    <List key={"cloud-"+identity.value} listStyle="inset" listRowSpacing={8} frame={{maxWidth:"infinity",maxHeight:"infinity"}}>
+    <HStack padding={{horizontal:14}}>
+      <GlassActionButton title="账号关注 · 作者、社团、角色和标签" systemImage="person.2.fill" action={()=>void launchShelf("tags")}/>
+    </HStack>
+    <List key={"fav-"+mode.value+"-"+identity.value} listStyle="inset" listRowSpacing={8} frame={{maxWidth:"infinity",maxHeight:"infinity"}}>
       <Section>
-        <Text font="caption" foregroundStyle={secondaryLabelColor()}>已读取 {rows.value.length} 部 · 网站账号收藏{hideAI&&!showAll.value?" · 已开启 AI 屏蔽":""}</Text>
-        {hideAI?<Button title={showAll.value?"恢复 AI 屏蔽":"显示全部账号收藏"} action={()=>showAll.setValue(!showAll.value)}/>:null}
+        <Text font="caption" foregroundStyle={secondaryLabelColor()}>当前显示 {visible.length} 部（账号 {rows.value.length} · 本地 {localItems.length}，自动去重）{hideAI&&!showAll.value?" · 已开启 AI 屏蔽":""}</Text>
+        {hideAI?<Button title={showAll.value?"恢复 AI 屏蔽":"显示全部收藏"} action={()=>showAll.setValue(!showAll.value)}/>:null}
         {visible.map((item,i)=><GalleryRow key={String(item.gid)} item={item} onAppear={()=>{
-          if(i>=visible.length-5&&!error.value&&more.value)void load()
+          if(mode.value!=="local"&&i>=visible.length-5&&!error.value&&more.value)void load()
         }}/>)}
-        {loading.value?<Text>正在读取账号收藏…</Text>:error.value?<VStack>
-          <Text foregroundStyle="red">{error.value}</Text><Button title="重试" action={()=>void load(!cursor.current)}/>
-        </VStack>:more.value?<Button title="继续加载" action={()=>void load()}/>:<Text font="caption">{visible.length?"已到末尾":rows.value.length?"作品已被当前筛选隐藏":"该范围暂无收藏"}</Text>}
+        {mode.value!=="local"&&loading.value?<Text>正在同步账号收藏…</Text>:mode.value!=="local"&&error.value?<VStack>
+          <Text foregroundStyle="red">{error.value}（下方仍可正常浏览本地收藏）</Text><Button title="重试读取账号收藏" action={()=>void load(!cursor.current)}/>
+        </VStack>:mode.value!=="local"&&more.value?<Button title="继续加载更多账号收藏" action={()=>void load()}/>:<Text font="caption">{visible.length?"已到末尾":merged.length?"作品已被当前筛选隐藏":"该范围暂无收藏"}</Text>}
       </Section>
     </List>
   </VStack>
@@ -4523,7 +4545,7 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false }: { refreshSigna
             >
               {api.exhentai ? "🧿 ExHentai 里站" : "🌐 E-Hentai 表站"}
             </Text>
-            <GlassActionButton title="增强书架 · 追更、离线与阅读设置" systemImage="books.vertical" action={()=>void launchShelf()} />
+            <GlassActionButton title="观看历史与搜索记录" systemImage="clock.arrow.circlepath" action={()=>void launchShelf()} />
             {visibleGalleries.map((item, index) => (
               <GalleryRow
                 key={`${item.gid}-${item.token}`}
@@ -6198,7 +6220,7 @@ function SettingsView({
             <SettingsSurface>
               <VStack alignment="leading" spacing={10} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <GlassActionButton title="自动更新" systemImage="arrow.down.circle" action={()=>void Navigation.present(<NavigationStack><PrivateUpdatePanel/></NavigationStack>)}/>
-                <GlassActionButton title="打开增强书架" systemImage="books.vertical" action={()=>void launchShelf()}/>
+                <GlassActionButton title="观看历史与搜索记录" systemImage="clock.arrow.circlepath" action={()=>void launchShelf()}/>
                 <GlassActionButton title="账号收藏" systemImage="heart.circle" action={()=>void openAccountFavorites(hideAIContent.value)}/>
                 <GlassActionButton title="本地资料库" systemImage="books.vertical.fill" tint={browserImportLabelColor()} action={async () => { await Navigation.present(<NavigationStack><LocalLibraryView /></NavigationStack>); }} />
                 <SettingsToggle
@@ -6602,7 +6624,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.3.4 · 自动更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.3.5 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -6692,7 +6714,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.3.4";
+const updateVersion="2.3.5";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
@@ -6707,21 +6729,24 @@ function newerVersion(v:string,current:string){
 }
 async function privateFetch(path:string,token:string){
  let res;
- try{res=await fetch(updateSource+path,{method:"GET",redirect:"error",headers:{Authorization:"Bearer "+token,Accept:"application/vnd.github+json","User-Agent":"SEhViewer-Update","Cache-Control":"no-cache"}})}
+ const headers:Record<string,string>={Accept:"application/vnd.github+json","User-Agent":"PersonalUse-Update","Cache-Control":"no-cache"};
+ if(token)headers.Authorization="Bearer "+token;
+ try{res=await fetch(updateSource+path,{method:"GET",redirect:"error",headers})}
  catch{throw Error("连接 GitHub 失败，请稍后重试")}
- if(res.status===401||res.status===403||res.status===404)throw Error("无法读取私有仓库，请核对令牌有效期、SEhViewer 仓库及 Contents 只读权限（"+res.status+"）");
+ if(res.status===401||res.status===403||res.status===404)throw Error("无法读取仓库更新（HTTP "+res.status+"）");
  if(res.status!==200)throw Error("检查失败 · HTTP "+res.status);
  try{return JSON.parse(await res.text())}catch{throw Error("GitHub 响应无效")}
 }
 async function readRelease(token:string){
  let info:any;
- if(token){
+ try{
    const doc=await privateFetch("/contents/release.json?ref=main",token);
    if(doc.encoding!=="base64"||doc.size>16000||typeof doc.content!=="string")throw Error("更新清单无效");
    const data=Data.fromBase64String(doc.content.replace(/\s/g,""));
    if(!data)throw Error("无法读取更新清单");
    info=JSON.parse(data.toDecodedString());
- }else{
+ }catch(e){
+   if(token)throw e;
    let res;
    try{res=await fetch(updateRaw+"/release.json?t="+Date.now(),{method:"GET",headers:{"Cache-Control":"no-cache"}})}
    catch{throw Error("连接 GitHub 失败，请稍后重试")}
@@ -6798,11 +6823,12 @@ async function checkPrivateUpdate(draft="",automatic=false){
    Storage.set(updateKey+".last",String(Date.now()));
    if(!newerVersion(info.version,updateVersion))return updateMessage("已连接 · 当前版本 "+updateVersion+" 已是最新");
    let data:Data|null=null;
-   if(token){
+   try{
      const blob=await privateFetch("/git/blobs/"+info.blob,token);
      if(blob.sha!==info.blob||blob.size!==info.size||blob.encoding!=="base64"||typeof blob.content!=="string")throw Error("安装包信息不匹配");
      data=Data.fromBase64String(blob.content.replace(/\s/g,""));
-   }else{
+   }catch(e){
+     if(token)throw e;
      data=await downloadPublicArchive(info.size);
    }
    if(!data)throw Error("安装包下载不完整");
@@ -6909,7 +6935,7 @@ function MainApp() {
       </NavigationStack>
 
       { }
-      <NavigationStack tag={2} tabItem={<Label title="账号收藏" systemImage="heart.fill" />}>
+      <NavigationStack tag={2} tabItem={<Label title="收藏" systemImage="heart.fill" />}>
         <AccountFavorites key={searchScope()} active={tabIndex.value===2} hideAI={hideAIContent.value} embedded={true}/>
       </NavigationStack>
       <NavigationStack tag={3} tabItem={<Label title="更多" systemImage="ellipsis.circle.fill" />}>
