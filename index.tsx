@@ -6602,7 +6602,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.3.3 · 自动更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.3.4 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -6692,7 +6692,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.3.3";
+const updateVersion="2.3.4";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
