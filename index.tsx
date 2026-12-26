@@ -4101,7 +4101,12 @@ async function launchShelf(entry="",g?:any){
         result=setLocalFavorite(q.item,startSite?"ex":"eh",true);
       }else if(q.op==="store"){
         ensure(root);
-        FileManager.writeAsStringSync(file,String(q.data));result=true;
+        const raw=String(q.data);JSON.parse(raw);
+        FileManager.writeAsStringSync(file+".tmp",raw);
+        JSON.parse(FileManager.readAsStringSync(file+".tmp"));
+        FileManager.writeAsStringSync(file,raw);
+        try{if(FileManager.existsSync(file+".tmp"))FileManager.removeSync(file+".tmp")}catch{}
+        result=true;
       }else if(q.op==="page"){
         const url=new URL(q.url);
         if(!["https://e-hentai.org","https://exhentai.org"].includes(url.origin)||url.username||url.password||!/^\/(?:$|g\/|s\/|mytags$|favorites\.php$|home\.php$|popular$|gallerypopups\.php$)/.test(url.pathname))throw Error("不支持该地址");
@@ -5917,6 +5922,7 @@ function GitHubSyncSection({
   remoteDeletionFeedback: string;
 }) {
   const tokenDraft = useObservable("");
+  const passDraft = useObservable("");
   const statusTick = useObservable(0);
   const busy = useObservable(false);
   const feedback = useObservable("");
@@ -5933,14 +5939,15 @@ function GitHubSyncSection({
   return (
     <Section>
       <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-        <ShelfHeader title="GitHub 数据同步" caption="私有仓库保存加密后的浏览历史、作品收藏和标签收藏" />
+        <ShelfHeader title="GitHub 专属私有同步" caption="私有仓库 personal-use-data 保存加密收藏、历史、书签和进度" />
         <SettingsSurface>
           <VStack alignment="leading" spacing={10} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-            <Text font="caption" foregroundStyle={secondaryLabelColor()} multilineTextAlignment="leading">Token 仅保存在本机 Keychain，不会写入配置、日志或同步文件。前台运行时数据变更将在约 10 分钟内尝试上传；系统挂起时会在下次打开补传。</Text>
+            <Text font="caption" foregroundStyle={secondaryLabelColor()} multilineTextAlignment="leading">Token 与同步口令仅保存在本机 Keychain。账号 Cookie 仅保存在本机 Keychain（更新脚本不会丢失），不会上传到 GitHub。数据变更将在约 1 分钟内尝试上传；下次打开也会补传。</Text>
             {!connected ? <>
-              <GlassTextField value={tokenDraft.value} onChanged={(v) => tokenDraft.setValue(v)} title="Fine-grained PAT" prompt="粘贴 GitHub Token" promptLabel="提示" systemImage="key.fill" />
-              <GlassActionButton title="验证并创建私有仓库" systemImage="lock.shield" tint="accentColor" loading={busy.value} action={() => runAction(async () => { await connectGitHub(tokenDraft.value); tokenDraft.setValue(""); }, "GitHub 已连接，私有仓库已准备好") } />
-              <Text font="caption2" foregroundStyle={tertiaryLabelColor()} multilineTextAlignment="leading">Fine-grained personal access token 所需权限：{"\n"}• Repository access：All repositories（用于创建后立即访问专用仓库）{"\n"}• Repository permissions → Administration：Read and write（创建私有仓库）{"\n"}• Repository permissions → Contents：Read and write（读取、上传和删除加密同步文件）</Text>
+              <SecureField title="读写 Token（仅限 personal-use-data）" value={tokenDraft.value} onChanged={(v) => tokenDraft.setValue(v)} />
+              <SecureField title="同步口令（跨设备解密用）" value={passDraft.value} onChanged={(v) => passDraft.setValue(v)} />
+              <GlassActionButton title="连接私有同步仓库" systemImage="lock.shield" tint="accentColor" loading={busy.value} action={() => runAction(async () => { await connectGitHub(tokenDraft.value, passDraft.value); tokenDraft.setValue(""); passDraft.setValue(""); }, "已连接到 spikeZzzzzz/personal-use-data") } />
+              <Text font="caption2" foregroundStyle={tertiaryLabelColor()} multilineTextAlignment="leading">Fine-grained personal access token 最小权限：{"\n"}• Repository access：Only select repositories → personal-use-data{"\n"}• Repository permissions → Contents：Read and write{"\n"}（不需要 All repositories 或 Administration 权限）</Text>
             </> : <>
               <HStack alignment="center" spacing={8} frame={{ maxWidth: "infinity" }}><Text font="body" foregroundStyle={labelColor()}>连接状态</Text><Spacer /><Text font="subheadline" foregroundStyle={secondaryLabelColor()}>已连接</Text></HStack>
               <Text font="caption2" foregroundStyle={tertiaryLabelColor()} multilineTextAlignment="leading">仓库：{syncStatus.meta?.owner}/{syncStatus.meta?.repository}{"\n"}文件：{githubSyncFilePath()}{"\n"}{syncStatus.message}</Text>
@@ -6595,12 +6602,12 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="SEhViewer v2.3.0 · 私有更新" />
+            <ShelfHeader title="关于" caption="个人使用 v2.3.2 · 远程更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                <Text font="body" foregroundStyle={labelColor()}>SEhViewer</Text>
+                <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
                 <Text font="caption" foregroundStyle={secondaryLabelColor()} multilineTextAlignment="leading">
-                  基于JSEhViewer修改
+                  基于 Suairk / JSEhViewer 修改（个人使用版）。Cookie 仅保存在本机钥匙串，更新脚本不会丢失。
                 </Text>
               </VStack>
             </SettingsSurface>
@@ -6627,10 +6634,57 @@ function loadConfig(): Config {
   return { ...defaultConfig };
 }
 
+const COOKIE_KEY = "sehviewer.account.cookie.v1";
+function loadAccountCookie(): string {
+  try {
+    const secure = Keychain.get(COOKIE_KEY);
+    if (secure) return secure;
+  } catch {}
+  try {
+    const raw: string = Storage.get("ehviewer_config") as string;
+    const legacy = raw ? String(JSON.parse(raw).cookie || "") : "";
+    if (legacy) {
+      if (Keychain.set(COOKIE_KEY, legacy, { accessibility: "unlocked_this_device", synchronizable: false }) && Keychain.get(COOKIE_KEY) === legacy) {
+        const cfg = JSON.parse(raw);
+        delete cfg.cookie;
+        Storage.set("ehviewer_config", JSON.stringify(cfg));
+      }
+      return legacy;
+    }
+  } catch {}
+  return "";
+}
+function saveAccountCookie(cookieStr: string): boolean {
+  const value = cookieStr.trim();
+  if (!value) return clearAccountCookie();
+  try {
+    const ok = Keychain.set(COOKIE_KEY, value, { accessibility: "unlocked_this_device", synchronizable: false }) && Keychain.get(COOKIE_KEY) === value;
+    if (ok) {
+      const raw: string = Storage.get("ehviewer_config") as string;
+      if (raw) { const cfg = JSON.parse(raw); if (cfg.cookie) { delete cfg.cookie; Storage.set("ehviewer_config", JSON.stringify(cfg)); } }
+    }
+    return ok;
+  } catch { return false; }
+}
+function clearAccountCookie(): boolean {
+  try { Keychain.remove(COOKIE_KEY); } catch {}
+  try {
+    const raw: string = Storage.get("ehviewer_config") as string;
+    if (raw) { const cfg = JSON.parse(raw); delete cfg.cookie; Storage.set("ehviewer_config", JSON.stringify(cfg)); }
+  } catch {}
+  return true;
+}
+
 function saveConfig(partial: Partial<Config>): void {
   const current = loadConfig();
   const updated: any = { ...current, ...partial, verticalReader137: true,swipe220:true,readerMode:"swipe" };
   delete updated.githubToken;
+  if (typeof partial.cookie === "string") {
+    if (partial.cookie) { if (saveAccountCookie(partial.cookie)) delete updated.cookie; }
+    else { clearAccountCookie(); delete updated.cookie; }
+  } else {
+    delete updated.cookie;
+  }
   try {
     Storage.set("ehviewer_config", JSON.stringify(updated));
   } catch {}
@@ -6638,7 +6692,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.3.1";
+const updateVersion="2.3.2";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateFiles=["api.ts","browser.tsx","filters.ts","github-sync.ts","local-library.ts","shelf.ts","tag-names.ts","types.ts","index.tsx","script.json"];
@@ -6787,8 +6841,9 @@ function MainApp() {
       notifyAppearanceChanged();
     };
     AppEvents.colorScheme.addListener(handleSystemAppearance);
-    if (config.cookie) {
-      const cookies = config.cookie
+    const savedCookie = loadAccountCookie();
+    if (savedCookie) {
+      const cookies = savedCookie
         .split(";")
         .map((pair: string) => {
           const [name, ...rest] = pair.trim().split("=");
