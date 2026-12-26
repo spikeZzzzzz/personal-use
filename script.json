@@ -1,0 +1,42 @@
+{
+  "intentInputTypes": [],
+  "description": "Personal reader script for Scripting app (modified based on Suairk's work).",
+  "localizedDescriptions": {
+    "it": "",
+    "pt": "",
+    "es": "",
+    "ja": "",
+    "en": "",
+    "fr": "",
+    "de": "",
+    "ru": "",
+    "zh": "个人使用版（基于 Suairk 原作修改）。上下滑动阅读，滑条预览跳页，账号收藏。"
+  },
+  "icon": "book.fill",
+  "name": "SEhViewer Shelf 200",
+  "runInApp": true,
+  "author": {
+    "name": "Suairk",
+    "homepage": null,
+    "email": null
+  },
+  "version": "2.3.1",
+  "remoteResource": null,
+  "localizedNames": {
+    "ru": "",
+    "en": "",
+    "zh": "个人使用",
+    "de": "",
+    "ja": "",
+    "it": "",
+    "pt": "",
+    "fr": "",
+    "es": ""
+  },
+  "color": "rgba(174, 109, 216,1)",
+  "entry": "index.tsx",
+  "contributors": [],
+  "permissions": null,
+  "iconImage": "",
+  "remoteDefinitionId": null
+}
