@@ -767,7 +767,7 @@ function LoginView({ onLogin }: { onLogin: () => void }) {
       <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
         <PageBackground />
         <List
-          listStyle="inset"
+          listStyle="plain"
           listRowSpacing={10}
           listSectionSpacing={24}
           scrollContentBackground="hidden"
@@ -909,6 +909,13 @@ function CachedRemoteImage({
   );
 }
 
+function isPadScreen(): boolean {
+  try { return (Device.screen.width || 0) >= 680; } catch { return false; }
+}
+function presentFull(element: any) {
+  return Navigation.present({ element, modalPresentationStyle: "fullScreen" });
+}
+
 function GalleryRow({
   item,
   onLanguageDetected,
@@ -933,10 +940,13 @@ function GalleryRow({
     ? item.thumbnailWidth / item.thumbnailHeight
     : 0.72;
   const thumbnailRatio = Math.max(0.55, Math.min(1.65, sourceRatio));
-  const thumbnailWidth = thumbnailRatio >= 1.15 ? 116 : thumbnailRatio >= 0.88 ? 102 : 92;
+  const pad = isPadScreen();
+  const thumbnailWidth = pad
+    ? (thumbnailRatio >= 1.15 ? 220 : thumbnailRatio >= 0.88 ? 196 : 180)
+    : (thumbnailRatio >= 1.15 ? 142 : thumbnailRatio >= 0.88 ? 128 : 118);
   const thumbnailHeight = Math.round(thumbnailWidth / thumbnailRatio);
 
-  const mediaSlotHeight = Math.max(104, thumbnailHeight);
+  const mediaSlotHeight = Math.max(pad ? 190 : 132, thumbnailHeight);
   const rowMinHeight = mediaSlotHeight;
   
   const thumbPath = useObservable<string | null>(null);
@@ -973,7 +983,7 @@ function GalleryRow({
     const previousSite = api.exhentai;
     if (localSite) api.exhentai = localSite === "ex";
     try {
-      await Navigation.present(
+      await presentFull(
         <NavigationStack>
           <GalleryDetailView gid={item.gid} token={item.token} initialTitle={title} onLanguageDetected={onLanguageDetected} />
         </NavigationStack>
@@ -993,7 +1003,7 @@ function GalleryRow({
           listRowBackground={<></>}
           listRowSeparator="hidden"
         >
-          <HStack spacing={12} alignment="top" frame={{ maxWidth: "infinity", minHeight: rowMinHeight, alignment: "leading" }}>
+          <HStack spacing={pad ? 16 : 12} alignment="top" frame={{ maxWidth: "infinity", minHeight: rowMinHeight, alignment: "leading" }}>
         <ZStack frame={{ width: thumbnailWidth, height: mediaSlotHeight }} alignment="center">
           {item.thumbnailUrl ? (
             thumbPath.value ? (
@@ -1159,19 +1169,19 @@ function DetailGalleryImageRow({
         action={onOpen}
         onLongPressGesture={{ minDuration: 500, perform: saveImage }}
       >
-          <HStack spacing={12} alignment="center" frame={{ maxWidth: "infinity", alignment: "leading" }}> 
+          <HStack spacing={isPadScreen() ? 16 : 12} alignment="center" frame={{ maxWidth: "infinity", alignment: "leading" }}> 
             {img.showkey && img.spriteX !== undefined && img.thumbnailUrl ? (
-              <SpriteThumb spriteUrl={img.thumbnailUrl} spriteX={img.spriteX} />
+              <SpriteThumb spriteUrl={img.thumbnailUrl} spriteX={img.spriteX} displayWidth={isPadScreen() ? 180 : 130} displayHeight={isPadScreen() ? 270 : 195} />
             ) : img.thumbnailUrl ? (
               <CachedRemoteImage
                 url={img.thumbnailUrl}
-                width={100}
-                height={150}
-                radius={10}
+                width={isPadScreen() ? 180 : 130}
+                height={isPadScreen() ? 270 : 195}
+                radius={12}
                 fill={detailThumbnailFill()}
               />
             ) : (
-              <VStack frame={{ width: 100, height: 75 }} background="thinMaterial" clipShape={roundedClip(8)} alignment="center">
+              <VStack frame={{ width: isPadScreen() ? 180 : 130, height: isPadScreen() ? 135 : 98 }} background="thinMaterial" clipShape={roundedClip(10)} alignment="center">
                 <Text font="subheadline" fontWeight="semibold" foregroundStyle={secondaryLabelColor()}>#{img.page + 1}</Text>
               </VStack>
             )}
@@ -1549,7 +1559,7 @@ function GalleryDetailView({
   const openTag = async (item:DetailTagItem)=>{
     if(openingTag.current || !isActive.current)return;
     openingTag.current=true;
-    try{await Navigation.present(<NavigationStack><TagSearchPage query={item.query}/></NavigationStack>)}
+    try{await presentFull(<NavigationStack><TagSearchPage query={item.query}/></NavigationStack>)}
     catch{if(isActive.current)showCopyNotice("无法打开标签，请重试")}
     finally{openingTag.current=false}
   };
@@ -1640,7 +1650,7 @@ function GalleryDetailView({
     if (startIndex < 0) return;
     readerPresenting.current = true;
     try {
-      await Navigation.present(
+      await presentFull(
         <ReaderView
           gid={gid}
           token={token}
@@ -1798,7 +1808,7 @@ function GalleryDetailView({
     <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
       <PageBackground />
       <List
-        listStyle="inset"
+        listStyle="plain"
         listRowSpacing={10}
         listSectionSpacing={24}
         scrollContentBackground="hidden"
@@ -1847,20 +1857,20 @@ function GalleryDetailView({
                     >
                       {extractTitle(g as any)}
                     </Text>
-                    <HStack spacing={12} alignment="top" frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                    <HStack spacing={isPadScreen() ? 16 : 12} alignment="top" frame={{ maxWidth: "infinity", alignment: "leading" }}>
                       {g.coverUrl ? (
-                        <ZStack frame={{ width: 96, height: 140 }} shadow={detailImageShadow()}>
-                          <ZStack frame={{ width: 96, height: 140 }} background={{ style: detailSurfaceFill(), shape: { type: "rect", cornerRadius: 10, style: "continuous" } }} clipShape={roundedClip(10)}>
+                        <ZStack frame={{ width: isPadScreen() ? 180 : 124, height: isPadScreen() ? 260 : 180 }} shadow={detailImageShadow()}>
+                          <ZStack frame={{ width: isPadScreen() ? 180 : 124, height: isPadScreen() ? 260 : 180 }} background={{ style: detailSurfaceFill(), shape: { type: "rect", cornerRadius: 12, style: "continuous" } }} clipShape={roundedClip(12)}>
                             <CachedRemoteImage
                               url={g.coverUrl}
-                              width={96}
-                              height={140}
-                              radius={10}
+                              width={isPadScreen() ? 180 : 124}
+                              height={isPadScreen() ? 260 : 180}
+                              radius={12}
                               fill={detailSurfaceFill()}
                             />
                             <Rectangle
                               fill={detailImageLighting()}
-                              frame={{ width: 96, height: 140 }}
+                              frame={{ width: isPadScreen() ? 180 : 124, height: isPadScreen() ? 260 : 180 }}
                               allowsHitTesting={false}
                             />
                           </ZStack>
@@ -4249,7 +4259,7 @@ function AccountFavorites({hideAI,embedded=false,active=true}:{hideAI:boolean,em
     <HStack padding={{horizontal:14}}>
       <GlassActionButton title="账号关注 · 作者、社团、角色和标签" systemImage="person.2.fill" action={()=>void launchShelf("tags")}/>
     </HStack>
-    <List key={"fav-"+mode.value+"-"+identity.value} listStyle="inset" listRowSpacing={8} frame={{maxWidth:"infinity",maxHeight:"infinity"}}>
+    <List key={"fav-"+mode.value+"-"+identity.value} listStyle="plain" listRowSpacing={8} frame={{maxWidth:"infinity",maxHeight:"infinity"}}>
       <Section>
         <Text font="caption" foregroundStyle={secondaryLabelColor()}>当前显示 {visible.length} 部（账号 {rows.value.length} · 本地 {localItems.length}，自动去重）{hideAI&&!showAll.value?" · 已开启 AI 屏蔽":""}</Text>
         {hideAI?<Button title={showAll.value?"恢复 AI 屏蔽":"显示全部收藏"} action={()=>showAll.setValue(!showAll.value)}/>:null}
@@ -4264,7 +4274,7 @@ function AccountFavorites({hideAI,embedded=false,active=true}:{hideAI:boolean,em
   </VStack>
 }
 function openAccountFavorites(hideAI:boolean){
-  return Navigation.present(<NavigationStack><AccountFavorites hideAI={hideAI}/></NavigationStack>);
+  return presentFull(<NavigationStack><AccountFavorites hideAI={hideAI}/></NavigationStack>);
 }
 
 
@@ -4524,7 +4534,7 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false }: { refreshSigna
         </HStack>
 
         <List
-          listStyle="inset"
+          listStyle="plain"
           listRowSpacing={10}
           listSectionSpacing={24}
           scrollContentBackground="hidden"
@@ -4850,7 +4860,7 @@ function FilterSheet({initial,apply}: {initial:Filters;apply:(f:Filters)=>void})
           background={{style:"#1265bb",shape:"capsule"}}>应用</Text>
       </Button>
     </HStack>
-    <List listStyle="inset" listRowSpacing={5}>
+    <List listStyle="plain" listRowSpacing={5}>
       <Section>
         <ShelfHeader title="作品分类" caption="可多选，匹配任一类。留空则不限分类。"/>
         {[0,2,4,6,8].map(i=><HStack spacing={8} key={"cats"+i}>
@@ -5205,7 +5215,7 @@ function SearchView({
 
         <List
           key={`search-results-list-${resultsListIdentity.value}`}
-          listStyle="inset"
+          listStyle="plain"
           listRowSpacing={10}
           listSectionSpacing={24}
           scrollContentBackground="hidden"
@@ -5536,7 +5546,7 @@ function TagSearchPage({ query }: { query: string }) {
 
         <List
           key={`tag-search-results-list-${resultsListIdentity.value}`}
-          listStyle="inset"
+          listStyle="plain"
           listRowSpacing={10}
           listSectionSpacing={24}
           scrollContentBackground="hidden"
@@ -5680,7 +5690,7 @@ function LocalLibraryView() {
     const previousSite = api.exhentai;
     api.exhentai = record.site === "ex";
     try {
-      await Navigation.present(<NavigationStack><TagSearchPage query={record.query} /></NavigationStack>);
+      await presentFull(<NavigationStack><TagSearchPage query={record.query} /></NavigationStack>);
     } finally {
       api.exhentai = previousSite;
     }
@@ -5739,7 +5749,7 @@ function LocalLibraryView() {
     <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
       <PageBackground />
       <List
-        listStyle="inset"
+        listStyle="plain"
         listRowSpacing={4}
         listSectionSpacing={6}
         scrollContentBackground="hidden"
@@ -6158,7 +6168,7 @@ function SettingsView({
     <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
       <PageBackground />
       <List
-        listStyle="inset"
+        listStyle="plain"
         listRowSpacing={10}
         listSectionSpacing={24}
         scrollContentBackground="hidden"
@@ -6219,10 +6229,10 @@ function SettingsView({
             <ShelfHeader title="内容与隐私" caption="管理本地资料、浏览记录与内容显示偏好" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={10} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-                <GlassActionButton title="自动更新" systemImage="arrow.down.circle" action={()=>void Navigation.present(<NavigationStack><PrivateUpdatePanel/></NavigationStack>)}/>
+                <GlassActionButton title="自动更新" systemImage="arrow.down.circle" action={()=>void presentFull(<NavigationStack><PrivateUpdatePanel/></NavigationStack>)}/>
                 <GlassActionButton title="观看历史与搜索记录" systemImage="clock.arrow.circlepath" action={()=>void launchShelf()}/>
                 <GlassActionButton title="账号收藏" systemImage="heart.circle" action={()=>void openAccountFavorites(hideAIContent.value)}/>
-                <GlassActionButton title="本地资料库" systemImage="books.vertical.fill" tint={browserImportLabelColor()} action={async () => { await Navigation.present(<NavigationStack><LocalLibraryView /></NavigationStack>); }} />
+                <GlassActionButton title="本地资料库" systemImage="books.vertical.fill" tint={browserImportLabelColor()} action={async () => { await presentFull(<NavigationStack><LocalLibraryView /></NavigationStack>); }} />
                 <SettingsToggle
                   title="屏蔽 AI 内容"
                   systemImage="wand.and.stars.inverse"
@@ -6624,7 +6634,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.3.7 · 自动更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.3.8 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -6714,7 +6724,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.3.7";
+const updateVersion="2.3.8";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
@@ -7015,7 +7025,7 @@ async function run() {
   
   currentAppearance = loadConfig().appearance || "system";
   resolvedAppearance = currentAppearance === "system" ? systemAppearance : currentAppearance;
-  await Navigation.present(
+  await presentFull(
     <NavigationStack>
       <AppRoot />
     </NavigationStack>,
