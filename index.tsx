@@ -3749,14 +3749,8 @@ function ReaderView({
       <PageBackground />
       <VStack spacing={0} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
         { }
-        <VStack spacing={3} padding={{horizontal:10,vertical:4}}>
-          <PageJump gid={gid} token={token} current={()=>allImages.value[stitched?visibleJumpPage.value:currentIdx.value]?.page||0} images={allImages.value} batch={Math.ceil(initialImages.length/Math.max(1,initialNextDetailPage))||20} limit={fileCount} onJump={jumpPicture} />
-          <VStack alignment="leading" spacing={2}>
-          {stitched ? (
-            <Text font="caption" foregroundStyle={secondaryLabelColor()}>{stitchedAxis === "vertical" ? "上下连续阅读" : "横向阅读"} · 共 {fileCount} 张</Text>
-          ) : (
-            <Text font="caption" foregroundStyle={secondaryLabelColor()}>{pageInfo.value}</Text>
-          )}
+        {isAnimated.value || moreError.value || moreLoading.value ? (
+          <VStack alignment="leading" spacing={2} padding={{horizontal:10,vertical:4}}>
           {isAnimated.value ? (
             <Text font="caption" foregroundStyle="#ff9500">⚠ 此帖含动态图片，已切换为单张滑动切换</Text>
           ) : null}
@@ -3767,7 +3761,7 @@ function ReaderView({
             <Text font="caption" foregroundStyle={tertiaryLabelColor()}>自动加载后续图片...</Text>
           ) : null}
           </VStack>
-        </VStack>
+        ) : null}
 
         { }
         {stitched ? (
@@ -3917,15 +3911,9 @@ function ReaderView({
         )}
 
         {fileCount > 1 && scrubBarOpen.value ? (
-          <HStack spacing={8} padding={{ horizontal: 12, vertical: 6 }} frame={{ maxWidth: "infinity" as const }} alignment="center"
+          <HStack spacing={10} padding={{ horizontal: 14, vertical: 6 }} frame={{ maxWidth: "infinity" as const }} alignment="center"
             background={{ style: controlFill("rgba(255,255,255,0.88)", "rgba(32,32,36,0.88)"), shape: { type: "rect", cornerRadius: 12, style: "continuous" } }}>
-            <Button buttonStyle="plain" disabled={scrubPage.value <= 1} action={() => handleLiveScrub(scrubPage.value - 1)}>
-              <Text font="subheadline" fontWeight="semibold" foregroundStyle={labelColor()} padding={{ horizontal: 6, vertical: 4 }}>−1</Text>
-            </Button>
-            <Slider min={1} max={Math.max(2, fileCount)} step={1} value={Math.max(1, Math.min(fileCount, scrubPage.value))} onChanged={handleLiveScrub} frame={{ maxWidth: "infinity", minHeight: 32 }} />
-            <Button buttonStyle="plain" disabled={scrubPage.value >= fileCount} action={() => handleLiveScrub(scrubPage.value + 1)}>
-              <Text font="subheadline" fontWeight="semibold" foregroundStyle={labelColor()} padding={{ horizontal: 6, vertical: 4 }}>+1</Text>
-            </Button>
+            <Slider min={1} max={Math.max(2, fileCount)} step={1} value={Math.max(1, Math.min(fileCount, scrubPage.value))} onChanged={handleLiveScrub} frame={{ maxWidth: "infinity", minHeight: 34 }} />
             <Button buttonStyle="plain" action={() => { scrubBarOpen.setValue(false); scrubActive.setValue(false); }}>
               <Text font="caption" fontWeight="semibold" foregroundStyle={GLASS_TOKENS.accent} padding={{ horizontal: 4, vertical: 4 }}>收起</Text>
             </Button>
@@ -6891,7 +6879,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.4.1 · 自动更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.4.2 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -6981,7 +6969,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.4.1";
+const updateVersion="2.4.2";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
