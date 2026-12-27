@@ -4635,9 +4635,10 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refr
     const gf = browseFilterRef.current;
     const gfSig = hasFilters(gf) ? JSON.stringify(gf) : "";
     const prefix = `${api.exhentai ? "ex" : "eh"}|${listType.value}|${cat || "all"}|${gfSig}|`;
+    galleryPageCache.delete(`${prefix}${spot.page}`);
     galleryNextCursorCache.set(`${prefix}${spot.page - 1}`, spot.cursor);
     galleries.setValue([]);
-    void loadGalleries(spot.page, listType.value, cat, { forceRefresh: true });
+    void loadGalleries(spot.page, listType.value, cat);
   };
   const visibleGalleries = hideAIContent ? galleries.value.filter((item) => !item.isAI) : galleries.value;
 
@@ -4911,9 +4912,22 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refr
             </Text>
             <GlassActionButton title="观看历史与搜索记录" systemImage="clock.arrow.circlepath" action={()=>void launchShelf()} />
             <HStack spacing={8} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-              <FilterButton value={browseFilters.value} apply={applyBrowseFilters} />
+              <Button buttonStyle="plain" action={() => {
+                Keyboard.hide();
+                Navigation.present(<NavigationStack><FilterSheet initial={browseFilters.value} apply={applyBrowseFilters} /></NavigationStack>);
+              }}>
+                <HStack spacing={6} padding={{ horizontal: 10, vertical: 7 }} background={{ style: elevatedControlFill(), shape: "capsule" }}>
+                  <Image systemName="line.3.horizontal.decrease.circle" foregroundStyle={GLASS_TOKENS.accent} />
+                  <Text font="subheadline" fontWeight="semibold" foregroundStyle={GLASS_TOKENS.accent}>筛选</Text>
+                </HStack>
+              </Button>
+              {hasFilters(browseFilters.value) ? (
+                <Button buttonStyle="plain" action={() => applyBrowseFilters(emptyFilters())}>
+                  <Text font="caption" foregroundStyle={GLASS_TOKENS.accent}>清除</Text>
+                </Button>
+              ) : null}
               <Text font="caption" foregroundStyle={secondaryLabelColor()} lineLimit={1}>
-                第 {currentPage.value + 1} 页{hasFilters(browseFilters.value) ? " · 已筛选" : ""}
+                第 {currentPage.value + 1} 页{hasFilters(browseFilters.value) ? " · " + summary(browseFilters.value) : ""}
               </Text>
               <Spacer />
               {savedBrowseSpot.value && savedBrowseSpot.value.page > currentPage.value && savedBrowseSpot.value.cursor ? (
@@ -7032,7 +7046,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.4.8 · 自动更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.4.9 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -7122,7 +7136,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.4.8";
+const updateVersion="2.4.9";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
