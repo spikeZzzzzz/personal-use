@@ -1634,6 +1634,21 @@ function GalleryImagesSection({
   );
 }
 
+function readSavedPage(gid: number, token: string): number {
+  const stableKey = "eh_book_progress_" + (api.exhentai ? "ex" : "eh") + "_" + gid;
+  const legacyKey = searchScope() + "_book_" + gid + "_" + token;
+  const a = Number(Storage.get(stableKey));
+  if (Number.isFinite(a) && a > 0) return a;
+  const b = Number(Storage.get(legacyKey));
+  return Number.isFinite(b) && b > 0 ? b : 0;
+}
+function writeSavedPage(gid: number, token: string, page: number): void {
+  if (!Number.isFinite(page) || page < 0) return;
+  const val = String(Math.floor(page));
+  try { Storage.set("eh_book_progress_" + (api.exhentai ? "ex" : "eh") + "_" + gid, val); } catch {}
+  try { Storage.set(searchScope() + "_book_" + gid + "_" + token, val); } catch {}
+}
+
 function GalleryDetailView({
   gid,
   token,
@@ -1751,8 +1766,28 @@ function GalleryDetailView({
       if (isActive.current && page === 0) loading.setValue(false);
     }
   };
-  const progressKey=searchScope()+"_book_"+gid+"_"+token;
-  const savedImage=useObservable<number>(()=>Number(Storage.get(progressKey)||0));
+  const savedImage=useObservable<number>(()=>readSavedPage(gid,token));
+  const resuming=useObservable(false);
+  const resumeReading = async (fromStart = false) => {
+    const g = gallery.value;
+    if (!g || resuming.value) return;
+    if (fromStart || savedImage.value <= 0) {
+      if (images.value[0]) void openReader(images.value[0]);
+      return;
+    }
+    resuming.setValue(true);
+    try {
+      const target = Math.min(savedImage.value, Math.max(0, g.fileCount - 1));
+      const idx = await locatePicture(target, { active: () => isActive.current, progress: (m) => showCopyNotice(m) }, () => images.value, async () => {
+        const page = currentPage.current + 1;
+        if (detailPagesInFlight.current.has(page)) {
+          while (isActive.current && detailPagesInFlight.current.has(page)) await new Promise<void>(r => setTimeout(() => r(), 100));
+        } else await loadGallery(page);
+      }, () => moreError.value);
+      if (idx >= 0 && isActive.current) void openReader(images.value[idx]);
+    } catch (e: any) { showCopyNotice(e?.message || "恢复阅读失败"); }
+    finally { if (isActive.current) resuming.setValue(false); }
+  };
   const readerPresenting = useRef(false);
   const openReader = async (img: EHImageItem) => {
     if (readerPresenting.current) return;
@@ -1774,7 +1809,7 @@ function GalleryDetailView({
       );
     } finally {
       readerPresenting.current = false;
-      if(isActive.current)savedImage.setValue(Number(Storage.get(progressKey)||0));
+      if(isActive.current)savedImage.setValue(readSavedPage(gid,token));
     }
   };
   const startZipDownload = async () => {
@@ -2047,6 +2082,20 @@ function GalleryDetailView({
                         </HStack>
                       </HStack>
                       { }
+                      <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
+                        <GlassActionButton
+                          title={resuming.value ? "定位中…" : savedImage.value > 0 ? `继续阅读 · 第 ${savedImage.value + 1} / ${g.fileCount} 页` : `开始阅读 · 共 ${g.fileCount} 页`}
+                          systemImage={savedImage.value > 0 ? "bookmark.fill" : "book.fill"}
+                          tint={GLASS_TOKENS.accent}
+                          disabled={resuming.value || images.value.length === 0}
+                          action={() => void resumeReading(false)}
+                        />
+                        {savedImage.value > 0 ? (
+                          <Button buttonStyle="bordered" disabled={resuming.value} action={() => void resumeReading(true)}>
+                            <Text font="caption" fontWeight="semibold">从第1页</Text>
+                          </Button>
+                        ) : null}
+                      </HStack>
                       <GlassActionButton title={syncing.value?"同步中…":synced.value?"已收藏 · 本地和账号":locallyFavorited.value?"同步到账号收藏":"收藏 · 本地和账号"} systemImage="heart.fill" disabled={syncing.value} action={()=>void collect(g)}/>
                       {syncInfo.value?<Text font="caption">{syncInfo.value}</Text>:null}
                       <GlassActionButton title="收藏作者和标签" systemImage="person.2.fill" action={()=>void launchShelf("tags",g)}/>
@@ -3349,9 +3398,17 @@ function ReaderView({
   const saveNoticeTimer = useRef<any>(null);
   const stitchedVisibleIdx = useRef(safeStartPage);
   const visibleJumpPage=useObservable(safeStartPage);
-  const bookKey=useRef(searchScope()+"_book_"+gid+"_"+token);
-  const savePosition=(i:number)=>{const page=allImages.value[i]?.page;if(page!==undefined)try{Storage.set(bookKey.current,String(page))}catch{}};
+  const scrollLockUntil=useRef(safeStartPage>0?Date.now()+900:0);
+  const savePosition=(i:number)=>{const page=allImages.value[i]?.page;if(page!==undefined)writeSavedPage(gid,token,page)};
   const scrollTarget = useObservable({ page: initialImages[safeStartPage]?.page ?? 0, revision: 0 });
+  const scrubActive = useObservable(false);
+  const scrubPage = useObservable((initialImages[safeStartPage]?.page ?? 0) + 1);
+  const scrubPreview = useObservable<EHImageItem | null>(null);
+  const scrubNote = useObservable("");
+  const scrubHideTimer = useRef<any>(null);
+  const scrubJumpTimer = useRef<any>(null);
+  const scrubSeq = useRef(0);
+  const scrubBatch = Math.ceil(initialImages.length / Math.max(1, initialNextDetailPage)) || 20;
   
 
   
@@ -3474,9 +3531,13 @@ function ReaderView({
   const visiblePages = useRef(new Set<number>());
   const syncVisible = () => {
     if (!isActive.current || !visiblePages.current.size) return;
+    if (Date.now() < scrollLockUntil.current) return;
     const top = Math.min(...visiblePages.current);
     if(top!==stitchedVisibleIdx.current)savePosition(top);
-    stitchedVisibleIdx.current = top;if(visibleJumpPage.value!==top)visibleJumpPage.setValue(top);
+    stitchedVisibleIdx.current = top;
+    if(visibleJumpPage.value!==top)visibleJumpPage.setValue(top);
+    const pg = (allImages.value[top]?.page ?? top) + 1;
+    if (!scrubActive.value && scrubPage.value !== pg) scrubPage.setValue(pg);
     if (focus.current !== top) maybeLoadMore(top);
   };
   const handleStitchedVisible = (idx: number) => {
@@ -3509,6 +3570,8 @@ function ReaderView({
       waiting.current = [];
       requestSeq.current += 1;
       if (saveNoticeTimer.current) clearTimeout(saveNoticeTimer.current);
+      if (scrubHideTimer.current) clearTimeout(scrubHideTimer.current);
+      if (scrubJumpTimer.current) clearTimeout(scrubJumpTimer.current);
     };
   }, []);
   const loadPage = async (idx: number) => {
@@ -3576,11 +3639,52 @@ function ReaderView({
     }, () => moreError.value);
     if (idx < 0 || !task.active() || !isActive.current) return;
     if (!stitched || isAnimated.value) { goTo(idx); return; }
+    scrollLockUntil.current = Date.now() + 900;
     stitchedVisibleIdx.current = idx;visibleJumpPage.setValue(idx);
+    scrubPage.setValue(target + 1);
     savePosition(idx);
     maybeLoadMore(idx);
     currentIdx.setValue(idx);
     scrollTarget.setValue({ page: target, revision: scrollTarget.value.revision + 1 });
+  };
+  const handleLiveScrub = (raw: number) => {
+    const n = Math.max(1, Math.min(fileCount, Math.round(raw)));
+    const target = n - 1;
+    const id = ++scrubSeq.current;
+    scrubActive.setValue(true);
+    scrubPage.setValue(n);
+    scrubNote.setValue("");
+    if (scrubHideTimer.current) clearTimeout(scrubHideTimer.current);
+    scrubHideTimer.current = setTimeout(() => { if (isActive.current) scrubActive.setValue(false); }, 1400);
+    const localIdx = allImages.value.findIndex((x) => x.page === target);
+    if (localIdx >= 0) {
+      scrubPreview.setValue(allImages.value[localIdx]);
+      if (scrubJumpTimer.current) clearTimeout(scrubJumpTimer.current);
+      scrubJumpTimer.current = setTimeout(() => {
+        if (!isActive.current || id !== scrubSeq.current) return;
+        if (!stitched || isAnimated.value) { goTo(localIdx); return; }
+        scrollLockUntil.current = Date.now() + 700;
+        stitchedVisibleIdx.current = localIdx; visibleJumpPage.setValue(localIdx); currentIdx.setValue(localIdx);
+        savePosition(localIdx); maybeLoadMore(localIdx);
+        scrollTarget.setValue({ page: target, revision: scrollTarget.value.revision + 1 });
+      }, 90);
+    } else {
+      scrubPreview.setValue(null);
+      scrubNote.setValue("松手后自动定位到第 " + n + " 页…");
+      if (scrubJumpTimer.current) clearTimeout(scrubJumpTimer.current);
+      scrubJumpTimer.current = setTimeout(async () => {
+        if (!isActive.current || id !== scrubSeq.current) return;
+        try {
+          const previewRes = await api.getGalleryInfo(gid, token, Math.floor(target / scrubBatch));
+          if (isActive.current && id === scrubSeq.current) scrubPreview.setValue(previewRes.images.find((x) => x.page === target) || null);
+        } catch {}
+        if (!isActive.current || id !== scrubSeq.current) return;
+        try {
+          await jumpPicture(target, { active: () => isActive.current && id === scrubSeq.current, progress: (m) => { if (isActive.current) scrubNote.setValue(m); } });
+          if (isActive.current && id === scrubSeq.current) scrubNote.setValue("");
+        } catch (e: any) { if (isActive.current) scrubNote.setValue(e?.message || "定位失败"); }
+      }, 240);
+    }
   };
   const nextPage = () => goTo(currentIdx.value + 1);
   const prevPage = () => goTo(currentIdx.value - 1);
@@ -3811,6 +3915,16 @@ function ReaderView({
           </ZStack>
         )}
 
+        {fileCount > 1 ? (
+          <HStack spacing={10} padding={{ horizontal: 14, vertical: 4 }} frame={{ maxWidth: "infinity" as const }} alignment="center"
+            background={{ style: controlFill("rgba(255,255,255,0.78)", "rgba(32,32,36,0.78)"), shape: { type: "rect", cornerRadius: 12, style: "continuous" } }}>
+            <Text font="caption" fontWeight="semibold" foregroundStyle={labelColor()} frame={{ minWidth: 66, alignment: "leading" }}>
+              {scrubPage.value} / {fileCount}
+            </Text>
+            <Slider min={1} max={Math.max(2, fileCount)} step={1} value={Math.max(1, Math.min(fileCount, scrubPage.value))} onChanged={handleLiveScrub} frame={{ maxWidth: "infinity", minHeight: 32 }} />
+          </HStack>
+        ) : null}
+
         { }
         <HStack
           spacing={8}
@@ -3887,6 +4001,26 @@ function ReaderView({
           </Button>
         </HStack>
       </VStack>
+      {scrubActive.value ? (
+        <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "bottom" }} padding={{ bottom: 112 }} allowsHitTesting={false}>
+          <VStack spacing={8} padding={12} alignment="center"
+            background={{ style: controlFill("rgba(255,255,255,0.96)", "rgba(34,34,38,0.96)"), shape: { type: "rect", cornerRadius: 16, style: "continuous" } }}
+            shadow={{ color: glassShadowColor("elevated"), radius: 14, y: 6 }}>
+            <Text font="headline" foregroundStyle={labelColor()}>第 {scrubPage.value} / {fileCount} 页</Text>
+            {scrubPreview.value?.thumbnailUrl ? (
+              scrubPreview.value.spriteX !== undefined ? (
+                <SpriteThumb key={`scrub-${scrubPreview.value.page}`} spriteUrl={scrubPreview.value.thumbnailUrl} spriteX={scrubPreview.value.spriteX} displayWidth={150} displayHeight={225} />
+              ) : (
+                <CachedRemoteImage key={`scrub-${scrubPreview.value.page}`} url={scrubPreview.value.thumbnailUrl} width={150} height={225} radius={10} fill={detailThumbnailFill()} />
+              )
+            ) : (
+              <VStack frame={{ width: 150, height: 90 }} alignment="center">
+                <Text font="caption" foregroundStyle={secondaryLabelColor()} multilineTextAlignment="center">{scrubNote.value || "加载预览中…"}</Text>
+              </VStack>
+            )}
+          </VStack>
+        </ZStack>
+      ) : null}
       {saveNotice.value ? (
         <ZStack
           frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "bottom" }}
@@ -3935,7 +4069,7 @@ function StitchInitialScroll({
       try {
         proxyRef.current.scrollTo(targetPage, "top");
       } catch { onFailure(); }
-    }, 350);
+    }, revision > 0 ? 80 : 320);
     return () => clearTimeout(timer);
     
     
@@ -4550,6 +4684,7 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false }: { refreshSigna
     <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
       <PageBackground />
       <VStack spacing={0} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+
         { }
         <HStack
           spacing={8}
@@ -5230,6 +5365,7 @@ function SearchView({
     <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
       <PageBackground />
       <VStack spacing={0} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+
         { }
         <HStack
           spacing={8}
@@ -5610,6 +5746,7 @@ function TagSearchPage({ query }: { query: string }) {
     <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
       <PageBackground />
       <VStack spacing={0} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+
         { }
         <HStack
           spacing={8}
@@ -6738,7 +6875,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.3.9 · 自动更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.4.0 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -6828,7 +6965,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.3.9";
+const updateVersion="2.4.0";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
