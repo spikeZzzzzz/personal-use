@@ -4534,7 +4534,7 @@ function openAccountFavorites(hideAI:boolean){
 }
 
 
-function BrowseView({ refreshSignal = 0, hideAIContent = false }: { refreshSignal?: boolean | number; hideAIContent?: boolean }) {
+function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refreshSignal?: boolean | number; hideAIContent?: boolean; onExit?: () => void }) {
   
   const appearanceTick = useObservable(0);
   useEffect(() => {
@@ -4788,6 +4788,7 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false }: { refreshSigna
                { forceRefresh: true },
              )}
           />
+          {onExit ? <GlassIconButton title="退出" systemName="xmark.circle" action={onExit} /> : null}
         </HStack>
 
         <List
@@ -6255,12 +6256,14 @@ function SettingsView({
   onExhentaiChange,
   onAppearanceChange,
   onContentPreferenceChange,
+  onExit,
 }: {
   isLoggedIn: Observable<boolean>;
   onLogin: () => void;
   onExhentaiChange: () => void;
   onAppearanceChange: () => void;
   onContentPreferenceChange: (hideAIContent: boolean) => void;
+  onExit?: () => void;
 }) {
   
   const appearanceTick = useObservable(0);
@@ -6481,6 +6484,7 @@ function SettingsView({
               <VStack alignment="leading" spacing={10} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <GlassActionButton title="自动更新" systemImage="arrow.down.circle" action={()=>void presentFull(<NavigationStack><PrivateUpdatePanel/></NavigationStack>)}/>
                 <GlassActionButton title="观看历史与搜索记录" systemImage="clock.arrow.circlepath" action={()=>void launchShelf()}/>
+{onExit ? <GlassActionButton title="退出阅读器" systemImage="xmark.circle" destructive action={onExit}/> : null}
                 <GlassActionButton title="账号收藏" systemImage="heart.circle" action={()=>void openAccountFavorites(hideAIContent.value)}/>
                 <GlassActionButton title="本地资料库" systemImage="books.vertical.fill" tint={browserImportLabelColor()} action={async () => { await presentFull(<NavigationStack><LocalLibraryView /></NavigationStack>); }} />
                 <SettingsToggle
@@ -6884,7 +6888,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.4.4 · 自动更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.4.5 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -6974,7 +6978,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.4.4";
+const updateVersion="2.4.5";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
@@ -7170,6 +7174,7 @@ function PrivateUpdatePanel(){
 
 
 function MainApp() {
+  const rootDismiss = Navigation.useDismiss();
   useEffect(()=>{startUpdateCheck()},[]);
   const tabIndex = useObservable<number>(()=>readSpots(searchScope()).length ? 1 : 0);
   const isLoggedIn = useObservable(api.isLoggedIn);
@@ -7229,7 +7234,7 @@ function MainApp() {
     >
       { }
       <NavigationStack tag={0} tabItem={<Label title="浏览" systemImage="photo.on.rectangle" />}>
-        <BrowseView refreshSignal={exhentaiEnabled.value} hideAIContent={hideAIContent.value} />
+        <BrowseView refreshSignal={exhentaiEnabled.value} hideAIContent={hideAIContent.value} onExit={rootDismiss} />
       </NavigationStack>
 
       { }
@@ -7251,6 +7256,7 @@ function MainApp() {
             appearanceMode.setValue(currentAppearance);
             appearanceScheme.setValue(resolvedAppearance);
           }}
+          onExit={rootDismiss}
         />
       </NavigationStack>
     </TabView>
