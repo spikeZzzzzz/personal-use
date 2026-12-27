@@ -3401,6 +3401,7 @@ function ReaderView({
   const scrollLockUntil=useRef(safeStartPage>0?Date.now()+900:0);
   const savePosition=(i:number)=>{const page=allImages.value[i]?.page;if(page!==undefined)writeSavedPage(gid,token,page)};
   const scrollTarget = useObservable({ page: initialImages[safeStartPage]?.page ?? 0, revision: 0 });
+  const scrubBarOpen = useObservable(false);
   const scrubActive = useObservable(false);
   const scrubPage = useObservable((initialImages[safeStartPage]?.page ?? 0) + 1);
   const scrubPreview = useObservable<EHImageItem | null>(null);
@@ -3915,13 +3916,19 @@ function ReaderView({
           </ZStack>
         )}
 
-        {fileCount > 1 ? (
-          <HStack spacing={10} padding={{ horizontal: 14, vertical: 4 }} frame={{ maxWidth: "infinity" as const }} alignment="center"
-            background={{ style: controlFill("rgba(255,255,255,0.78)", "rgba(32,32,36,0.78)"), shape: { type: "rect", cornerRadius: 12, style: "continuous" } }}>
-            <Text font="caption" fontWeight="semibold" foregroundStyle={labelColor()} frame={{ minWidth: 66, alignment: "leading" }}>
-              {scrubPage.value} / {fileCount}
-            </Text>
+        {fileCount > 1 && scrubBarOpen.value ? (
+          <HStack spacing={8} padding={{ horizontal: 12, vertical: 6 }} frame={{ maxWidth: "infinity" as const }} alignment="center"
+            background={{ style: controlFill("rgba(255,255,255,0.88)", "rgba(32,32,36,0.88)"), shape: { type: "rect", cornerRadius: 12, style: "continuous" } }}>
+            <Button buttonStyle="plain" disabled={scrubPage.value <= 1} action={() => handleLiveScrub(scrubPage.value - 1)}>
+              <Text font="subheadline" fontWeight="semibold" foregroundStyle={labelColor()} padding={{ horizontal: 6, vertical: 4 }}>−1</Text>
+            </Button>
             <Slider min={1} max={Math.max(2, fileCount)} step={1} value={Math.max(1, Math.min(fileCount, scrubPage.value))} onChanged={handleLiveScrub} frame={{ maxWidth: "infinity", minHeight: 32 }} />
+            <Button buttonStyle="plain" disabled={scrubPage.value >= fileCount} action={() => handleLiveScrub(scrubPage.value + 1)}>
+              <Text font="subheadline" fontWeight="semibold" foregroundStyle={labelColor()} padding={{ horizontal: 6, vertical: 4 }}>+1</Text>
+            </Button>
+            <Button buttonStyle="plain" action={() => { scrubBarOpen.setValue(false); scrubActive.setValue(false); }}>
+              <Text font="caption" fontWeight="semibold" foregroundStyle={GLASS_TOKENS.accent} padding={{ horizontal: 4, vertical: 4 }}>收起</Text>
+            </Button>
           </HStack>
         ) : null}
 
@@ -3946,8 +3953,11 @@ function ReaderView({
           </Button>
           <Spacer />
           {stitched ? (
-            wholeBook ? (
-              <Button buttonStyle="plain" action={() => {
+            <Button
+              buttonStyle="plain"
+              background={{ style: elevatedControlFill(), shape: { type: "rect", cornerRadius: GLASS_TOKENS.radius.control, style: "continuous" } }}
+              shadow={elevatedControlShadow()}
+              action={() => {
                 if (moreError.value) void ensureMore();
                 if (failed.current.size) {
                   for (const page of failed.current) pageImageUrlCache.delete(gid + "-" + page);
@@ -3955,10 +3965,16 @@ function ReaderView({
                   warm(focus.current);
                   report();
                 }
-              }}>
-                <Text font="subheadline" foregroundStyle={labelColor()}>{progress.value}</Text>
-              </Button>
-            ) : <Text font="body" foregroundStyle={labelColor()}>目录 {allImages.value.length} / {fileCount} 张</Text>
+                if (fileCount > 1) scrubBarOpen.setValue(!scrubBarOpen.value);
+              }}
+            >
+              <HStack spacing={5} padding={{ horizontal: 12, vertical: 5 }} frame={{ height: 34 }}>
+                <Image systemName="slider.horizontal.3" font="caption" foregroundStyle={scrubBarOpen.value ? GLASS_TOKENS.accent : labelColor()} />
+                <Text font="subheadline" fontWeight="semibold" foregroundStyle={labelColor()} lineLimit={1}>
+                  {`${scrubPage.value} / ${fileCount}`}{failed.current.size ? ` · 重试${failed.current.size}` : ""}
+                </Text>
+              </HStack>
+            </Button>
           ) : (
             <>
               <Button
@@ -6875,7 +6891,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.4.0 · 自动更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.4.1 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -6965,7 +6981,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.4.0";
+const updateVersion="2.4.1";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
