@@ -4576,6 +4576,21 @@ function matchesGlobalFiltersClient(item: EHGalleryListItem, f: Filters): boolea
   return true;
 }
 
+type BrowseSpot = { page: number; cursor?: number; updatedAt: number };
+function browseSpotStoreKey(): string { return "sehviewer_browse_spots_v1_" + (api.exhentai ? "ex" : "eh"); }
+function readBrowseSpots(): Record<string, BrowseSpot> {
+  try { return JSON.parse((Storage.get(browseSpotStoreKey()) as string) || "{}") || {}; } catch { return {}; }
+}
+function saveBrowseSpot(key: string, page: number, cursor?: number): void {
+  if (!Number.isInteger(page) || page < 0) return;
+  try {
+    const map = readBrowseSpots();
+    map[key] = { page, cursor, updatedAt: Date.now() };
+    const entries = Object.entries(map).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0)).slice(0, 24);
+    Storage.set(browseSpotStoreKey(), JSON.stringify(Object.fromEntries(entries)));
+  } catch {}
+}
+
 function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refreshSignal?: boolean | number; hideAIContent?: boolean; onExit?: () => void }) {
   
   const appearanceTick = useObservable(0);
@@ -4600,10 +4615,29 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refr
   const lastPopularBottomRefresh = useRef(0);
   const browseFilters = useObservable<Filters>(emptyFilters());
   const browseFilterRef = useRef<Filters>(emptyFilters());
+  const savedBrowseSpot = useObservable<BrowseSpot | null>(null);
+  const browseSpotKey = (type: string, cat: string | null, f: Filters) => `${type}|${cat || "all"}|${hasFilters(f) ? JSON.stringify(f) : ""}`;
+  const refreshSavedBrowse = (type: string, cat: string | null, f: Filters) => {
+    const hit = readBrowseSpots()[browseSpotKey(type, cat, f)] || null;
+    savedBrowseSpot.setValue(hit && hit.page > 0 ? hit : null);
+  };
   const applyBrowseFilters = (next: Filters) => {
     browseFilterRef.current = next;
     browseFilters.setValue(next);
-    void loadGalleries(0, listType.value, listType.value === "category" ? selectedCategory.value : null, { forceRefresh: true });
+    const cat = listType.value === "category" ? selectedCategory.value : null;
+    refreshSavedBrowse(listType.value, cat, next);
+    void loadGalleries(0, listType.value, cat, { forceRefresh: true });
+  };
+  const resumeBrowsePage = () => {
+    const spot = savedBrowseSpot.value;
+    if (!spot || spot.page <= 0 || !spot.cursor) return;
+    const cat = listType.value === "category" ? selectedCategory.value : null;
+    const gf = browseFilterRef.current;
+    const gfSig = hasFilters(gf) ? JSON.stringify(gf) : "";
+    const prefix = `${api.exhentai ? "ex" : "eh"}|${listType.value}|${cat || "all"}|${gfSig}|`;
+    galleryNextCursorCache.set(`${prefix}${spot.page - 1}`, spot.cursor);
+    galleries.setValue([]);
+    void loadGalleries(spot.page, listType.value, cat, { forceRefresh: true });
   };
   const visibleGalleries = hideAIContent ? galleries.value.filter((item) => !item.isAI) : galleries.value;
 
@@ -4719,6 +4753,11 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refr
       }
       if (requestSeq !== browseRequestSeq.current) return;
       storeGalleryPageCache(cacheKey, items, nextCursor);
+      if (type === "home" || type === "category") {
+        const prevCur = page > 0 ? galleryNextCursorCache.get(`${sourcePrefix}${page - 1}`) : undefined;
+        if (page > 0 && prevCur) saveBrowseSpot(browseSpotKey(type, effectiveCategory, gf), page, prevCur);
+        refreshSavedBrowse(type, effectiveCategory, gf);
+      }
       if (page === 0) {
         if (type !== "popular" || !sameGallerySnapshot(galleries.value, items)) {
           galleries.setValue(items);
@@ -4874,8 +4913,18 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refr
             <HStack spacing={8} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
               <FilterButton value={browseFilters.value} apply={applyBrowseFilters} />
               <Text font="caption" foregroundStyle={secondaryLabelColor()} lineLimit={1}>
-                {hasFilters(browseFilters.value) ? "当前浏览页已筛选（仅影响本页）" : "筛选当前浏览页"}
+                第 {currentPage.value + 1} 页{hasFilters(browseFilters.value) ? " · 已筛选" : ""}
               </Text>
+              <Spacer />
+              {savedBrowseSpot.value && savedBrowseSpot.value.page > currentPage.value && savedBrowseSpot.value.cursor ? (
+                <Button buttonStyle="bordered" action={resumeBrowsePage}>
+                  <Text font="caption" fontWeight="semibold">回到上次第 {savedBrowseSpot.value.page + 1} 页</Text>
+                </Button>
+              ) : currentPage.value > 0 ? (
+                <Button buttonStyle="plain" action={() => loadGalleries(0, listType.value, listType.value === "category" ? selectedCategory.value : null, { forceRefresh: true })}>
+                  <Text font="caption" foregroundStyle={GLASS_TOKENS.accent}>回第1页</Text>
+                </Button>
+              ) : null}
             </HStack>
             {renderPosterGrid(visibleGalleries, {
               keyPrefix: "browse",
@@ -5090,7 +5139,8 @@ type SearchSpot = {
 };
 function searchScope() {
   const c = loadConfig();
-  const user = (c.cookie || "").match(/(?:^|;\s*)ipb_member_id=(\d+)/)?.[1] || "guest";
+  const cookie = loadAccountCookie() || c.cookie || "";
+  const user = cookie.match(/(?:^|;\s*)ipb_member_id=(\d+)/)?.[1] || "guest";
   return "seh151_" + (user !== "guest" && (!c.siteChosen140 || c.exhentai) ? "ex_" : "eh_") + user;
 }
 function readSpots(scope:string):SearchSpot[] {
@@ -5102,7 +5152,7 @@ function readSpots(scope:string):SearchSpot[] {
 }
 function recordSpot(scope:string,spot:SearchSpot) {
   const key=(x:SearchSpot)=>JSON.stringify([x.q,x.filters]);
-  const list=[spot,...readSpots(scope).filter(v=>key(v)!==key(spot))].slice(0,8);
+  const list=[spot,...readSpots(scope).filter(v=>key(v)!==key(spot))].slice(0,25);
   Storage.set(scope,JSON.stringify(list));
   return list;
 }
@@ -5133,9 +5183,9 @@ function FilterBar({value,apply,spots,restore,clear}: {value: Filters; apply:(f:
     </Button>
     <Text font="caption" foregroundStyle={secondaryLabelColor()} lineLimit={1}
       frame={{maxWidth:"infinity",alignment:"leading"}}>{active ? summary(value) : "分类、语言和内容标签"}</Text>
-    {spots.length ? <Menu buttonStyle="plain" label={<Text font="subheadline" foregroundStyle={GLASS_TOKENS.accent} padding={{vertical:8}}>已保存</Text>}>
+    {spots.length ? <Menu buttonStyle="plain" label={<Text font="subheadline" foregroundStyle={GLASS_TOKENS.accent} padding={{vertical:8}}>已保存({spots.length})</Text>}>
       {spots.map((s,i)=><Button key={String(i)} title={spotTitle(s)} action={()=>restore(s)} />)}
-      <Button title="清空已保存的搜索" action={clear} />
+      <Button title="清空已保存的页码记录" action={clear} />
     </Menu> : null}
     {active ? <Button buttonStyle="plain" action={()=>apply(emptyFilters())}>
       <Text font="subheadline" foregroundStyle={GLASS_TOKENS.accent} padding={{vertical:8}}>清除</Text>
@@ -5399,6 +5449,12 @@ function SearchView({
   };
 
   const applyFilters = (value: Filters) => {
+    const q = keyword.value.trim();
+    const hit = readSpots(scope).find((s) => s.q === q && JSON.stringify(s.filters) === JSON.stringify(value));
+    if (hit && hit.page > 0) {
+      restore(hit, true);
+      return;
+    }
     filterRef.current = value;
     filters.setValue(value);
     ++searchRequestSeq.current;
@@ -5411,12 +5467,17 @@ function SearchView({
     pageCache.current = new Map<number, EHGallerySearchPage>();
     estimated.setValue(false);
     loading.setValue(false);
-    doSearch(0, keyword.value.trim(), true);
+    doSearch(0, q, true);
   };
 
   const startSearch = (kw?: string) => {
     const next = (kw ?? keyword.value).trim();
     if (!next && !hasFilters(filterRef.current)) return;
+    const hit = readSpots(scope).find((s) => s.q === next && JSON.stringify(s.filters) === JSON.stringify(filterRef.current));
+    if (hit && hit.page > 0) {
+      restore(hit, true);
+      return;
+    }
     nearby.current = new Map<number, EHGallerySearchPage>();
     estimated.setValue(false);
     pageCache.current = new Map<number, EHGallerySearchPage>();
@@ -5613,9 +5674,15 @@ function SearchView({
                   {` · 已找到 ${totalIsApproximate.value ? "约 " : ""}${totalCount.value.toLocaleString()} 条结果`}
                 </Text>
               </ZStack>
-              {feed.start>0 ? <Button buttonStyle="plain" action={()=>movePage(feed.start-1)}>
-                <Text font="subheadline" foregroundStyle={GLASS_TOKENS.accent} padding={{vertical:10}}>↑ 查看第 {feed.start} 页</Text>
-              </Button> : null}
+              {feed.start>0 ? <HStack spacing={12} padding={{vertical:6}}>
+                <Button buttonStyle="plain" action={()=>movePage(feed.start-1)}>
+                  <Text font="subheadline" foregroundStyle={GLASS_TOKENS.accent}>↑ 上一页（第 {feed.start} 页）</Text>
+                </Button>
+                <Spacer />
+                <Button buttonStyle="plain" action={()=>movePage(0)}>
+                  <Text font="subheadline" foregroundStyle={GLASS_TOKENS.accent}>回到第 1 页</Text>
+                </Button>
+              </HStack> : null}
               {renderPosterGrid(visibleResults, {
                 keyPrefix: "search",
                 onLanguageDetected: handleLanguageDetected,
@@ -5772,6 +5839,12 @@ function TagSearchPage({ query }: { query: string }) {
 
   
   const applyFilters = (value: Filters) => {
+    const q = keyword.value.trim();
+    const hit = readSpots(scope).find((s) => s.q === q && JSON.stringify(s.filters) === JSON.stringify(value));
+    if (hit && hit.page > 0) {
+      restore(hit, true);
+      return;
+    }
     filterRef.current = value;
     filters.setValue(value);
     ++searchRequestSeq.current;
@@ -5784,7 +5857,7 @@ function TagSearchPage({ query }: { query: string }) {
     pageCache.current = new Map<number, EHGallerySearchPage>();
     estimated.setValue(false);
     loading.setValue(false);
-    doSearch(0, keyword.value.trim(), true);
+    doSearch(0, q, true);
   };
 
   const opened=useRef("");
@@ -5899,9 +5972,15 @@ function TagSearchPage({ query }: { query: string }) {
               >
                 {api.exhentai ? "🧿 ExHentai 里站" : "🌐 E-Hentai 表站"} · 标签搜索 · 已找到 {totalIsApproximate.value ? "约 " : ""}{totalCount.value.toLocaleString()} 条结果
               </Text>
-              {feed.start>0 ? <Button buttonStyle="plain" action={()=>movePage(feed.start-1)}>
-                <Text font="subheadline" foregroundStyle={GLASS_TOKENS.accent} padding={{vertical:10}}>↑ 查看第 {feed.start} 页</Text>
-              </Button> : null}
+              {feed.start>0 ? <HStack spacing={12} padding={{vertical:6}}>
+                <Button buttonStyle="plain" action={()=>movePage(feed.start-1)}>
+                  <Text font="subheadline" foregroundStyle={GLASS_TOKENS.accent}>↑ 上一页（第 {feed.start} 页）</Text>
+                </Button>
+                <Spacer />
+                <Button buttonStyle="plain" action={()=>movePage(0)}>
+                  <Text font="subheadline" foregroundStyle={GLASS_TOKENS.accent}>回到第 1 页</Text>
+                </Button>
+              </HStack> : null}
               {renderPosterGrid(visibleResults, {
                 keyPrefix: "search",
                 onLanguageDetected: handleLanguageDetected,
@@ -6953,7 +7032,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.4.7 · 自动更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.4.8 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -7043,7 +7122,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.4.7";
+const updateVersion="2.4.8";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
