@@ -4534,6 +4534,48 @@ function openAccountFavorites(hideAI:boolean){
 }
 
 
+const GLOBAL_FILTERS_KEY = "sehviewer_global_filters_v1";
+const globalFilterSubscribers = new Set<(f: Filters) => void>();
+function loadGlobalFilters(): Filters {
+  try {
+    const raw = Storage.get(GLOBAL_FILTERS_KEY) as string;
+    if (!raw) return emptyFilters();
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.categories) && Array.isArray(parsed.rules)) {
+      return { categories: parsed.categories, rules: parsed.rules };
+    }
+  } catch {}
+  return emptyFilters();
+}
+function saveGlobalFilters(next: Filters): void {
+  const clean: Filters = { categories: [...(next.categories || [])], rules: [...(next.rules || [])] };
+  try { Storage.set(GLOBAL_FILTERS_KEY, JSON.stringify(clean)); } catch {}
+  globalFilterSubscribers.forEach((fn) => { try { fn(clean); } catch {} });
+}
+function subscribeGlobalFilters(fn: (f: Filters) => void): () => void {
+  globalFilterSubscribers.add(fn);
+  return () => { globalFilterSubscribers.delete(fn); };
+}
+function effectiveFiltersForQuery(base: Filters, query: string): Filters {
+  const m = /^([a-z]+):"?([^"$]+)\$?"?$/i.exec((query || "").trim());
+  if (!m) return base;
+  const qNs = m[1].toLowerCase(), qName = m[2].trim().toLowerCase().replace(/_/g, " ");
+  return {
+    categories: base.categories,
+    rules: base.rules.filter((r) => !(r.exclude && r.ns.toLowerCase() === qNs && r.name.trim().toLowerCase().replace(/_/g, " ") === qName)),
+  };
+}
+function matchesGlobalFiltersClient(item: EHGalleryListItem, f: Filters): boolean {
+  if (f.categories.length && !f.categories.includes(item.category)) return false;
+  if (!f.rules.length) return true;
+  const tagSet = new Set((item.tags || []).map((t) => `${String(t.namespace || "").toLowerCase()}:${String(t.name || "").trim().toLowerCase().replace(/_/g, " ")}`));
+  for (const r of f.rules) {
+    const k = `${r.ns.toLowerCase()}:${r.name.trim().toLowerCase().replace(/_/g, " ")}`;
+    if (r.exclude ? tagSet.has(k) : !tagSet.has(k)) return false;
+  }
+  return true;
+}
+
 function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refreshSignal?: boolean | number; hideAIContent?: boolean; onExit?: () => void }) {
   
   const appearanceTick = useObservable(0);
@@ -4556,11 +4598,17 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refr
   const browseRequestSeq = useRef(0);
   const browseInFlight = useRef(new Set<string>());
   const lastPopularBottomRefresh = useRef(0);
+  const globalFilters = useObservable<Filters>(() => loadGlobalFilters());
+  const globalFilterTick = useObservable(0);
+  useEffect(() => subscribeGlobalFilters((f) => {
+    globalFilters.setValue(f);
+    globalFilterTick.setValue(Date.now());
+  }), []);
   const visibleGalleries = hideAIContent ? galleries.value.filter((item) => !item.isAI) : galleries.value;
 
   useEffect(() => {
     loadGalleries(0, listType.value);
-  }, [refreshSignal]);
+  }, [refreshSignal, globalFilterTick.value]);
 
   
   const handleLanguageDetected = (gid: number, language: string) => {
@@ -4578,7 +4626,9 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refr
     options: { forceRefresh?: boolean } = {},
   ) => {
     const effectiveCategory = type === "category" ? category : null;
-    const sourcePrefix = `${api.exhentai ? "ex" : "eh"}|${type}|${effectiveCategory || "all"}|`;
+    const gf = loadGlobalFilters();
+    const gfSig = hasFilters(gf) ? JSON.stringify(gf) : "";
+    const sourcePrefix = `${api.exhentai ? "ex" : "eh"}|${type}|${effectiveCategory || "all"}|${gfSig}|`;
     const cacheKey = `${sourcePrefix}${page}`;
     if (browseInFlight.current.has(cacheKey)) return;
     browseInFlight.current.add(cacheKey);
@@ -4631,14 +4681,18 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refr
             items = [];
             break;
           }
-          const result = await api.getBrowsePage({ type: "home", cursor }, !!options.forceRefresh);
+          const result = hasFilters(gf)
+            ? await api.searchPage(searchOptions("", gf, cursor))
+            : await api.getBrowsePage({ type: "home", cursor }, !!options.forceRefresh);
           items = result.items;
           nextCursor = result.nextCursor;
           break;
         }
-        case "popular":
-          items = await api.getPopular(page, !!options.forceRefresh);
+        case "popular": {
+          const rawPop = await api.getPopular(page, !!options.forceRefresh);
+          items = hasFilters(gf) ? rawPop.filter((it) => matchesGlobalFiltersClient(it, gf)) : rawPop;
           break;
+        }
         case "favorites":
           items = await api.getFavorites(page);
           break;
@@ -4648,11 +4702,13 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refr
             items = [];
             break;
           }
-          const result = await api.getBrowsePage({
-            type: "category",
-            category: effectiveCategory ? effectiveCategory as any : undefined,
-            cursor,
-          }, !!options.forceRefresh);
+          const result = hasFilters(gf)
+            ? await api.searchPage(searchOptions("", { categories: effectiveCategory ? [effectiveCategory as EHCategory] : gf.categories, rules: gf.rules }, cursor))
+            : await api.getBrowsePage({
+                type: "category",
+                category: effectiveCategory ? effectiveCategory as any : undefined,
+                cursor,
+              }, !!options.forceRefresh);
           items = result.items;
           nextCursor = result.nextCursor;
           break;
@@ -4814,6 +4870,12 @@ function BrowseView({ refreshSignal = 0, hideAIContent = false, onExit }: { refr
               {api.exhentai ? "🧿 ExHentai 里站" : "🌐 E-Hentai 表站"}
             </Text>
             <GlassActionButton title="观看历史与搜索记录" systemImage="clock.arrow.circlepath" action={()=>void launchShelf()} />
+            <HStack spacing={8} padding={{ vertical: 4 }} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
+              <FilterButton value={globalFilters.value} apply={(v) => saveGlobalFilters(v)} />
+              <Text font="caption" foregroundStyle={secondaryLabelColor()} lineLimit={1}>
+                {hasFilters(globalFilters.value) ? "全局生效中（含作者/标签页）" : "全局筛选 · 未设置"}
+              </Text>
+            </HStack>
             {renderPosterGrid(visibleGalleries, {
               keyPrefix: "browse",
               onLanguageDetected: handleLanguageDetected,
@@ -5203,8 +5265,22 @@ function SearchView({
   const pageCache = useRef(new Map<number, EHGallerySearchPage>());
   const searchRequestSeq = useRef(0);
   const activeQuery = useRef("");
-  const filterRef = useRef<Filters>(emptyFilters());
-  const filters = useObservable<Filters>(emptyFilters());
+  const filterRef = useRef<Filters>(loadGlobalFilters());
+  const filters = useObservable<Filters>(() => loadGlobalFilters());
+  useEffect(() => subscribeGlobalFilters((next) => {
+    if (JSON.stringify(next) === JSON.stringify(filterRef.current)) return;
+    filterRef.current = next;
+    filters.setValue(next);
+    if (activeQuery.current || hasFilters(next)) {
+      ++searchRequestSeq.current;
+      currentPage.setValue(0);
+      feed.begin(0, false, []);
+      pageCache.current = new Map<number, EHGallerySearchPage>();
+      nearby.current = new Map<number, EHGallerySearchPage>();
+      estimated.setValue(false);
+      doSearch(0, keyword.value.trim(), true);
+    }
+  }), []);
   const nearby = useRef(new Map<number, EHGallerySearchPage>());
   const estimated = useObservable(false);
   const shownCache = estimated.value ? nearby.current : pageCache.current;
@@ -5279,8 +5355,9 @@ function SearchView({
   const resetSearch = () => {
     Keyboard.hide();
     keyword.setValue("");
-    filterRef.current = emptyFilters();
-    filters.setValue(filterRef.current);
+    const gf = loadGlobalFilters();
+    filterRef.current = gf;
+    filters.setValue(gf);
     loading.setValue(false);
     feed.begin(0,false,[]);
     errorMsg.setValue("");
@@ -5336,6 +5413,7 @@ function SearchView({
   };
 
   const applyFilters = (value: Filters) => {
+    saveGlobalFilters(value);
     filterRef.current = value;
     filters.setValue(value);
     ++searchRequestSeq.current;
@@ -5606,8 +5684,23 @@ function TagSearchPage({ query }: { query: string }) {
   const pageCache = useRef(new Map<number, EHGallerySearchPage>());
   const searchRequestSeq = useRef(0);
   const activeQuery = useRef("");
-  const filterRef = useRef<Filters>(emptyFilters());
-  const filters = useObservable<Filters>(emptyFilters());
+  const filterRef = useRef<Filters>(effectiveFiltersForQuery(loadGlobalFilters(), query));
+  const filters = useObservable<Filters>(() => effectiveFiltersForQuery(loadGlobalFilters(), query));
+  useEffect(() => subscribeGlobalFilters((raw) => {
+    const next = effectiveFiltersForQuery(raw, query);
+    if (JSON.stringify(next) === JSON.stringify(filterRef.current)) return;
+    filterRef.current = next;
+    filters.setValue(next);
+    if (activeQuery.current || hasFilters(next)) {
+      ++searchRequestSeq.current;
+      currentPage.setValue(0);
+      feed.begin(0, false, []);
+      pageCache.current = new Map<number, EHGallerySearchPage>();
+      nearby.current = new Map<number, EHGallerySearchPage>();
+      estimated.setValue(false);
+      doSearch(0, keyword.value.trim(), true);
+    }
+  }), []);
   const nearby = useRef(new Map<number, EHGallerySearchPage>());
   const estimated = useObservable(false);
   const shownCache = estimated.value ? nearby.current : pageCache.current;
@@ -5709,6 +5802,7 @@ function TagSearchPage({ query }: { query: string }) {
 
   
   const applyFilters = (value: Filters) => {
+    saveGlobalFilters(value);
     filterRef.current = value;
     filters.setValue(value);
     ++searchRequestSeq.current;
@@ -5735,8 +5829,11 @@ function TagSearchPage({ query }: { query: string }) {
     pageCache.current = new Map<number, EHGallerySearchPage>();
     resultsListIdentity.setValue(resultsListIdentity.value + 1);
     keyword.setValue(query);
-    const saved=readSpots(scope).find(s=>s.q===query);
-    if(saved)restore(saved,false);else doSearch(0, query);
+    const gf = effectiveFiltersForQuery(loadGlobalFilters(), query);
+    filterRef.current = gf;
+    filters.setValue(gf);
+    const saved = readSpots(scope).find(s => s.q === query && JSON.stringify(s.filters) === JSON.stringify(gf));
+    if (saved) restore(saved, false); else doSearch(0, query);
     return leave;
   }, [query,scope]);
 
@@ -6888,7 +6985,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.4.5 · 自动更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.4.6 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -6978,7 +7075,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.4.5";
+const updateVersion="2.4.6";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
