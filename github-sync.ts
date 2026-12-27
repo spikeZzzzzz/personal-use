@@ -338,8 +338,8 @@ export async function uploadGitHubData(): Promise<void> {
     const snapshot = { schema: 2, recordedAt: Date.now(), library: exportLocalLibrarySnapshot(), shelf: readShelfSnapshot(), settings: safeSettingsSnapshot() };
     const body = encryptSnapshot(snapshot);
     const path = `/repos/${encodeURIComponent(meta.owner)}/${encodeURIComponent(meta.repository)}/contents/${encodePath(FILE_PATH)}`;
-    let sha = meta.fileSha;
-    if (!sha) { try { sha = (await request<any>(token, path)).value?.sha; } catch (e: any) { if (e.status !== 404) throw e; } }
+    let sha: string | undefined;
+    try { sha = (await request<any>(token, `${path}?ref=${encodeURIComponent(meta.branch)}`)).value?.sha; } catch (e: any) { if (e.status !== 404) throw e; }
     const payload: any = { message: "Update encrypted reader sync data", content: bytesToBase64(Data.fromRawString(body)!), branch: meta.branch };
     if (sha) payload.sha = sha;
     const result = await request<any>(token, path, { method: "PUT", body: JSON.stringify(payload) });
