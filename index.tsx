@@ -3749,21 +3749,6 @@ function ReaderView({
       <PageBackground />
       <VStack spacing={0} frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
         { }
-        {isAnimated.value || moreError.value || moreLoading.value ? (
-          <VStack alignment="leading" spacing={2} padding={{horizontal:10,vertical:4}}>
-          {isAnimated.value ? (
-            <Text font="caption" foregroundStyle="#ff9500">⚠ 此帖含动态图片，已切换为单张滑动切换</Text>
-          ) : null}
-          {moreError.value ? (
-            <Button buttonStyle="plain" action={ensureMore}><Text font="caption" foregroundStyle="#ff3b30">目录加载失败，点击继续</Text></Button>
-          ) : null}
-          {moreLoading.value ? (
-            <Text font="caption" foregroundStyle={tertiaryLabelColor()}>自动加载后续图片...</Text>
-          ) : null}
-          </VStack>
-        ) : null}
-
-        { }
         {stitched ? (
           <ScrollViewReader>
             {(proxy) => (
@@ -3910,16 +3895,6 @@ function ReaderView({
           </ZStack>
         )}
 
-        {fileCount > 1 && scrubBarOpen.value ? (
-          <HStack spacing={10} padding={{ horizontal: 14, vertical: 6 }} frame={{ maxWidth: "infinity" as const }} alignment="center"
-            background={{ style: controlFill("rgba(255,255,255,0.88)", "rgba(32,32,36,0.88)"), shape: { type: "rect", cornerRadius: 12, style: "continuous" } }}>
-            <Slider min={1} max={Math.max(2, fileCount)} step={1} value={Math.max(1, Math.min(fileCount, scrubPage.value))} onChanged={handleLiveScrub} frame={{ maxWidth: "infinity", minHeight: 34 }} />
-            <Button buttonStyle="plain" action={() => { scrubBarOpen.setValue(false); scrubActive.setValue(false); }}>
-              <Text font="caption" fontWeight="semibold" foregroundStyle={GLASS_TOKENS.accent} padding={{ horizontal: 4, vertical: 4 }}>收起</Text>
-            </Button>
-          </HStack>
-        ) : null}
-
         { }
         <HStack
           spacing={8}
@@ -4005,6 +3980,27 @@ function ReaderView({
           </Button>
         </HStack>
       </VStack>
+      {isAnimated.value || moreError.value ? (
+        <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "top" }} padding={{ top: 8, horizontal: 12 }}>
+          <VStack spacing={4} padding={{ horizontal: 12, vertical: 6 }}
+            background={{ style: controlFill("rgba(255,255,255,0.92)", "rgba(34,34,38,0.92)"), shape: "capsule" }}>
+            {isAnimated.value ? <Text font="caption" foregroundStyle="#ff9500">⚠ 动态图已切换为单张模式</Text> : null}
+            {moreError.value ? <Button buttonStyle="plain" action={ensureMore}><Text font="caption" foregroundStyle="#ff3b30">目录加载失败，点此重试</Text></Button> : null}
+          </VStack>
+        </ZStack>
+      ) : null}
+      {fileCount > 1 && scrubBarOpen.value ? (
+        <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "bottom" }} padding={{ bottom: 58, horizontal: 12 }}>
+          <HStack spacing={10} padding={{ horizontal: 14, vertical: 6 }} frame={{ maxWidth: "infinity" as const }} alignment="center"
+            background={{ style: controlFill("rgba(255,255,255,0.94)", "rgba(32,32,36,0.94)"), shape: { type: "rect", cornerRadius: 14, style: "continuous" } }}
+            shadow={{ color: glassShadowColor("elevated"), radius: 12, y: 4 }}>
+            <Slider min={1} max={Math.max(2, fileCount)} step={1} value={Math.max(1, Math.min(fileCount, scrubPage.value))} onChanged={handleLiveScrub} frame={{ maxWidth: "infinity", minHeight: 34 }} />
+            <Button buttonStyle="plain" action={() => { scrubBarOpen.setValue(false); scrubActive.setValue(false); }}>
+              <Text font="caption" fontWeight="semibold" foregroundStyle={GLASS_TOKENS.accent} padding={{ horizontal: 4, vertical: 4 }}>收起</Text>
+            </Button>
+          </HStack>
+        </ZStack>
+      ) : null}
       {scrubActive.value ? (
         <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "bottom" }} padding={{ bottom: 112 }} allowsHitTesting={false}>
           <VStack spacing={8} padding={12} alignment="center"
@@ -4066,17 +4062,19 @@ function StitchInitialScroll({
 }) {
 
   const proxyRef = useRef(proxy);
+  const lastHandled = useRef("");
   proxyRef.current = proxy;
   useEffect(() => {
     if (!shouldScroll) return;
+    const key = targetPage + ":" + revision;
+    if (lastHandled.current === key) return;
+    lastHandled.current = key;
     const timer = setTimeout(() => {
       try {
         proxyRef.current.scrollTo(targetPage, "top");
       } catch { onFailure(); }
     }, revision > 0 ? 80 : 320);
     return () => clearTimeout(timer);
-    
-    
   }, [shouldScroll, targetPage, revision]);
   return children;
 }
@@ -6879,7 +6877,7 @@ function SettingsView({
         { }
         <Section>
           <VStack alignment="leading" spacing={10} frame={{ maxWidth: "infinity", alignment: "leading" }} listRowBackground={<></>} listRowSeparator="hidden">
-            <ShelfHeader title="关于" caption="个人使用 v2.4.2 · 自动更新 & 私有同步" />
+            <ShelfHeader title="关于" caption="个人使用 v2.4.3 · 自动更新 & 私有同步" />
             <SettingsSurface>
               <VStack alignment="leading" spacing={4} padding={14} frame={{ maxWidth: "infinity", alignment: "leading" }}>
                 <Text font="body" foregroundStyle={labelColor()}>个人使用</Text>
@@ -6969,7 +6967,7 @@ function saveConfig(partial: Partial<Config>): void {
 
 
 
-const updateVersion="2.4.2";
+const updateVersion="2.4.3";
 const updateKey="sehviewer.private.update.reader.v1";
 const updateSource="https://api.github.com/repos/spikeZzzzzz/personal-use";
 const updateRaw="https://raw.githubusercontent.com/spikeZzzzzz/personal-use/main";
